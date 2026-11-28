@@ -4655,7 +4655,7 @@ export default function createTeam(host: Host, web: Web) {
                 worker: Type.Optional(
                     Type.String({
                         description:
-                            "provider/model for subagents, from the owner's allowed list for subagents, e.g. github-copilot/claude-sonnet-5.5",
+                            "provider/model for subagents, from the owner's allowed list for subagents, e.g. anthropic/claude-sonnet-5-5",
                     }),
                 ),
                 pr_check: Type.Optional(

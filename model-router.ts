@@ -79,26 +79,26 @@ export const KIND_FLOORS: Record<string, Tier> = {
 export type TierChoice = { models: readonly string[]; thinking: string };
 export type Tiers = Record<Tier, TierChoice>;
 
-/** The tiers when `router.json` is absent. Only the owner's allowed list decides what is usable. */
+/**
+ * The tiers when `router.json` is absent. Only the owner's allowed list decides what is usable. The tiers name no
+ * `github-copilot/` model: that provider's sign-in is not available, so each tier uses the same models on direct
+ * providers (`model-router.test.ts` checks it).
+ */
 export const DEFAULT_TIERS: Tiers = {
     quick: {
-        models: ["github-copilot/gpt-6-luna", "anthropic/claude-haiku-5-5"],
+        models: ["openai/gpt-6-luna", "anthropic/claude-haiku-5-5"],
         thinking: "low",
     },
     standard: {
-        models: ["deepseek/deepseek-flash", "github-copilot/gemini-3.8-flash"],
+        models: ["deepseek/deepseek-flash"],
         thinking: "medium",
     },
     high: {
-        models: ["github-copilot/claude-sonnet-5.5", "github-copilot/gpt-6.1-sol"],
+        models: ["anthropic/claude-sonnet-5-5", "openai/gpt-6.2-sol"],
         thinking: "medium",
     },
     premium: {
-        models: [
-            "github-copilot/claude-opus-5.5",
-            "anthropic/claude-opus-5-5",
-            "github-copilot/gpt-6-astra",
-        ],
+        models: ["anthropic/claude-opus-5-5", "openai/gpt-6-astra"],
         thinking: "high",
     },
 };
