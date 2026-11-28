@@ -156,7 +156,7 @@ the desk.
    routine Clerk digests, or at the first such digest of a new local day, and then shows the new address.
 3. Odrade can send it a task at any time with `team_message` to the active address: "record T121 in decided.md",
    "send the after-merge check of T95 to Lucilla". The Clerk answers only when the task asks for a result.
-4. Odrade's desk section shows `Clerk: <address>` while one is registered.
+4. Odrade's desk section shows `Clerk: <address>` while one is registered. It omits the line when `digest.clerk` is empty.
 
 ## 7. The Clerk's profile
 

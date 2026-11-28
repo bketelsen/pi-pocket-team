@@ -30915,6 +30915,60 @@ process.stdout.write(JSON.stringify({ data: { viewer: { login: "github-viewer" }
             return folder;
         };
 
+        async function clerkContext(name: string, digest: { minutes: number; clerk?: [] }) {
+            const source = await supervisor(name);
+            const clerkSession = await newSession(app, newFolder(`${name}-clerk`));
+            const key = String(Number(source));
+
+            try {
+                await app.harness.commit(async (tx) => {
+                    const state = await tx.doc(DeskThreads);
+
+                    state.clerks = {
+                        ...state.clerks,
+                        [key]: {
+                            session: Number(clerkSession),
+                            address: "session-clerk-288",
+                            agent: "clerk",
+                            at: Date.now(),
+                        },
+                    };
+                }, context);
+                assert.equal((await clerksOf(source))?.address, "session-clerk-288");
+                writeFileSync(configPath, JSON.stringify({ digest, cap: 100 }));
+                lastDeskSection = "";
+                await say(app, source, `${name} test`);
+
+                return lastDeskSection;
+            } finally {
+                digestMinutes(0);
+                await app.harness.commit(async (tx) => {
+                    const { clerks } = await tx.doc(DeskThreads);
+
+                    if (clerks !== undefined) {
+                        delete clerks[key];
+                    }
+                }, context);
+            }
+        }
+
+        test("the supervisor Clerk context names the registered Clerk with default routing", async () => {
+            const section = await clerkContext("clerk-context-default", { minutes: 0 });
+
+            assert.match(
+                section,
+                /^Clerk: session-clerk-288 gets routine desk news\. Send it work with team_message\.$/m,
+            );
+        });
+
+        test("the supervisor Clerk context omits the registered Clerk with empty routing", async () => {
+            const section = await clerkContext("clerk-context-empty", { minutes: 0, clerk: [] });
+
+            assert.match(section, /^Counted: /m);
+            assert.doesNotMatch(section, /gets routine desk news/);
+            assert.doesNotMatch(section, /Clerk: session-clerk-288/);
+        });
+
         /** Wait for a message, then take the news out of the box: a first sweep's item is not this test's news. */
         const clearDigests = async () => {
             await app.harness.commit(async (tx) => {
