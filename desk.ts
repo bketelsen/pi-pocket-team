@@ -39171,7 +39171,7 @@ export default function createDesk(host: Host, web: Web) {
                               "A found PR that Brian opened himself is his own: mark it with desk own <id>. A PR you take off with desk detach stays off.",
                           ]
                         : []),
-                    ...(clerk === undefined
+                    ...(clerk === undefined || digest.clerk.length === 0
                         ? []
                         : [
                               `Clerk: ${clerk.address} gets routine desk news. Send it work with team_message.`,
