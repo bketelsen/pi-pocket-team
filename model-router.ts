@@ -94,7 +94,7 @@ export const DEFAULT_TIERS: Tiers = {
         thinking: "medium",
     },
     high: {
-        models: ["anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"],
+        models: ["anthropic/claude-sonnet-5-5", "openai/gpt-6.2-sol"],
         thinking: "medium",
     },
     premium: {

@@ -30,7 +30,7 @@ One POST to `https://api.typesafe.ai/v1/systemone` (fixed in the code: there is 
         "quick": { "models": ["openai/gpt-6-luna"], "thinking": "low" },
         "standard": { "models": ["deepseek/deepseek-flash"], "thinking": "medium" },
         "high": {
-            "models": ["anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"],
+            "models": ["anthropic/claude-sonnet-5-5", "openai/gpt-6.2-sol"],
             "thinking": "medium"
         },
         "premium": { "models": ["anthropic/claude-opus-5-5"], "thinking": "high" }
@@ -38,7 +38,7 @@ One POST to `https://api.typesafe.ai/v1/systemone` (fixed in the code: there is 
 }
 ```
 
-The default tiers (`DEFAULT_TIERS` in `model-router.ts`) are `quick`: `openai/gpt-6-luna`, `anthropic/claude-haiku-5-5` (thinking low); `standard`: `deepseek/deepseek-flash` (medium); `high`: `anthropic/claude-sonnet-5-5`, `openai/gpt-6.1-sol` (medium); `premium`: `anthropic/claude-opus-5-5`, `openai/gpt-6-astra` (high). They name no `github-copilot/` model, because the Copilot provider's sign-in is not available; `model-router.test.ts` checks it. A tier may be left out: it keeps its default. Only models the owner allows for subagents are usable, and a model with a problem now is skipped; then the nearer tiers are tried. DeepSeek is skipped in its peak hours (01:00 to 04:00 and 06:00 to 10:00 UTC). `plan` and `review` floor at `high`; `implement`, `debug`, `refactor`, `research` and `operate` floor at `standard`.
+The default tiers (`DEFAULT_TIERS` in `model-router.ts`) are `quick`: `openai/gpt-6-luna`, `anthropic/claude-haiku-5-5` (thinking low); `standard`: `deepseek/deepseek-flash` (medium); `high`: `anthropic/claude-sonnet-5-5`, `openai/gpt-6.2-sol` (medium); `premium`: `anthropic/claude-opus-5-5`, `openai/gpt-6-astra` (high). They name no `github-copilot/` model, because the Copilot provider's sign-in is not available; `model-router.test.ts` checks it. A tier may be left out: it keeps its default. Only models the owner allows for subagents are usable, and a model with a problem now is skipped; then the nearer tiers are tried. DeepSeek is skipped in its peak hours (01:00 to 04:00 and 06:00 to 10:00 UTC). `plan` and `review` floor at `high`; `implement`, `debug`, `refactor`, `research` and `operate` floor at `standard`.
 
 ## Features
 

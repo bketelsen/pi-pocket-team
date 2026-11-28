@@ -870,14 +870,14 @@ test("the module skips a model it cannot resolve, and a named worker needs no ca
     const fetchStub = stubFetch(async () => new Response(JSON.stringify(ANSWER)));
     const router = loadRouter(
         { mode: "shadow", typesafeApiKey: KEY },
-        ["anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"],
+        ["anthropic/claude-sonnet-5-5", "openai/gpt-6.2-sol"],
         ["anthropic/claude-sonnet-5-5"],
     );
 
     try {
         const route = await router.api.route({ brief: "x", startAt: NOON });
 
-        assert.equal(route.model, "openai/gpt-6.1-sol");
+        assert.equal(route.model, "openai/gpt-6.2-sol");
 
         const named = router.api.explicit({ worker: "anthropic/claude-sonnet-5-5" });
 
