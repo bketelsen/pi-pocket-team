@@ -1165,7 +1165,7 @@ export function delegatedRequest(
             options.worker !== fields.worker.trim()
         ) {
             return {
-                error: "shift.worker must be only a provider/model, such as github-copilot/claude-sonnet-5.5.",
+                error: "shift.worker must be only a provider/model, such as anthropic/claude-sonnet-5-5.",
             };
         }
 
@@ -3155,7 +3155,7 @@ export default function createNightShift(host: Host, web: Web) {
                         USAGE,
                         "Example: /team-shift until 07:00 max 30: migrate the API to v2; stop when all tests pass and the PR is open",
                         "Example: /team-shift start 06:00 until 17:00 max 40: <objective>; stop when <condition>",
-                        "Example: /team-shift with github-copilot/claude-sonnet-5.5 until 07:00 max 25: <objective>; stop when <condition>",
+                        "Example: /team-shift with anthropic/claude-sonnet-5-5 until 07:00 max 25: <objective>; stop when <condition>",
                         "`for` counts from `start` when it is given, else from now.",
                         "`with provider/model`: run the work in subagents on that model. It must be in Providers → Models for subagents. With `with deepseek/…` and no start, round 1 waits for the end of DeepSeek's peak hours (01:00–04:00 and 06:00–10:00 UTC).",
                     ].join("\n"),

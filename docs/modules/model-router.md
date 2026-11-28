@@ -27,18 +27,18 @@ One POST to `https://api.typesafe.ai/v1/systemone` (fixed in the code: there is 
 ```json
 {
     "tiers": {
-        "quick": { "models": ["github-copilot/gpt-6-luna"], "thinking": "low" },
+        "quick": { "models": ["openai/gpt-6-luna"], "thinking": "low" },
         "standard": { "models": ["deepseek/deepseek-flash"], "thinking": "medium" },
         "high": {
-            "models": ["github-copilot/claude-sonnet-5.5", "github-copilot/gpt-6.1-sol"],
+            "models": ["anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"],
             "thinking": "medium"
         },
-        "premium": { "models": ["github-copilot/claude-opus-5.5"], "thinking": "high" }
+        "premium": { "models": ["anthropic/claude-opus-5-5"], "thinking": "high" }
     }
 }
 ```
 
-A tier may be left out: it keeps its default. Only models the owner allows for subagents are usable, and a model with a problem now is skipped; then the nearer tiers are tried. DeepSeek is skipped in its peak hours (01:00 to 04:00 and 06:00 to 10:00 UTC). `plan` and `review` floor at `high`; `implement`, `debug`, `refactor`, `research` and `operate` floor at `standard`.
+The default tiers (`DEFAULT_TIERS` in `model-router.ts`) are `quick`: `openai/gpt-6-luna`, `anthropic/claude-haiku-5-5` (thinking low); `standard`: `deepseek/deepseek-flash` (medium); `high`: `anthropic/claude-sonnet-5-5`, `openai/gpt-6.1-sol` (medium); `premium`: `anthropic/claude-opus-5-5`, `openai/gpt-6-astra` (high). They name no `github-copilot/` model, because the Copilot provider's sign-in is not available; `model-router.test.ts` checks it. A tier may be left out: it keeps its default. Only models the owner allows for subagents are usable, and a model with a problem now is skipped; then the nearer tiers are tried. DeepSeek is skipped in its peak hours (01:00 to 04:00 and 06:00 to 10:00 UTC). `plan` and `review` floor at `high`; `implement`, `debug`, `refactor`, `research` and `operate` floor at `standard`.
 
 ## Features
 
@@ -89,7 +89,7 @@ The bench (plan T1064, [router-bench.md](../plans/router-bench.md)) measured wor
         "experiment": "T1064-easy-1",
         "picks": {
             "easy": {
-                "model": "github-copilot/gpt-6-luna",
+                "model": "openai/gpt-6-luna",
                 "thinking": "high",
                 "control": "deepseek/deepseek-flash"
             }
@@ -109,22 +109,22 @@ An entry of `ruleV1.picks` replaces the code's pick of its band. An invalid entr
 The route goes on the desk thread as `route` (stored data: never rename a field), with 1 event line:
 
 ```text
-Route: implement (kind 0.82), complexity 1.8/3, demand 1.9 → high: github-copilot/claude-sonnet-5.5, thinking medium (no worker named; profile: github-copilot/claude-opus-5.5; shadow, not applied)
+Route: implement (kind 0.82), complexity 1.8/3, demand 1.9 → high: anthropic/claude-sonnet-5-5, thinking medium (no worker named; profile: anthropic/claude-opus-5-5; shadow, not applied)
 ```
 
 An eligible route (rule v1) says its band, and what it picked or assigned:
 
 ```text
 Route: v1 easy: no pick (implement 2.0); today's policy; shadow
-Route: v1 easy: github-copilot/gpt-6-luna, thinking high (implement 2.0); shadow, not applied
-Route: v1 easy: arm A assigned github-copilot/gpt-6-luna, thinking high (implement 2.0); assign
+Route: v1 easy: openai/gpt-6-luna, thinking high (implement 2.0); shadow, not applied
+Route: v1 easy: arm A assigned openai/gpt-6-luna, thinking high (implement 2.0); assign
 Route: v1 easy: arm B assigned deepseek/deepseek-flash (implement 2.0); assign
 ```
 
 With a named worker, the route carries it in `worker`, and the line is shorter:
 
 ```text
-Route: high: github-copilot/claude-sonnet-5.5 (implement 1.9); named deepseek/deepseek-flash runs; shadow
+Route: high: anthropic/claude-sonnet-5-5 (implement 1.9); named deepseek/deepseek-flash runs; shadow
 ```
 
 If the router fails beside a named worker, the line says `Route: failed, named <worker> runs (<reason>)`. The worker line is short on purpose (120 characters at most with model names of 32 characters), so the desk event holds all of it. A failure's reason comes last: the desk keeps the first 120 characters of an event, so a long reason loses only its end, never the worker (the route's `reason` field keeps all of it). A route is stored in a memo of the tool call, so a replayed delegation reads the first answer and Jev is never asked twice. The daily audit's check **R1** counts shifts only: a route with a `briefHash` counts when its session has a shift goal, and an older route (no `briefHash`) was always a shift's. It joins every such route with what happened: the count, the open threads, the successes, the goals' statuses, the median rounds and cost, and the reopenings, grouped by kind, suggested tier and model, status, the named worker (`-` when none), and the model that really ran. A success rate shows only for 10 threads or more, and R1 makes no finding. R1 also has the metric `named`: for the shadow routes beside a named worker, how many routes there are, and for those where the router's model is the named worker (`same`) and the rest (`differs`), the count, the open threads, the successes, the failures, and how often the suggestion is also the model that ran (`suggestionRan`). The check **R2** measures every routed thread end to end, by the arm it was assigned (intent to treat): whether the work was accepted (merged, not reopened for rework, and not reverted within 14 days; the rules are on the [daily audit page](daily-audit.md)), its cost per accepted thread, its review rounds and parent hand fixes, and whether the worker that ran matched the assigned one. It also gives the share of shifts a routed worker could take.

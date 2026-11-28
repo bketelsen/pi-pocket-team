@@ -30,7 +30,7 @@ One POST to `https://api.typesafe.ai/v1/systemone` (fixed in the code: there is 
 
 `~/.config/pi-pocket-team/router.json` is optional and holds no secrets. It sets the candidate models for each tier: `quick`, `standard`, `high` and `premium`, each with a model list and a thinking level. A missing file is fine; an invalid file gives the default tiers and a note on the route.
 
-A tier may be left out: it keeps its default. Only models the owner allows for subagents are usable, and a model with a problem now is skipped; then the nearer tiers are tried. DeepSeek is skipped in its peak hours. `plan` and `review` floor at `high`; `implement`, `debug`, `refactor`, `research` and `operate` floor at `standard`.
+The default tiers use only direct providers (OpenAI, Anthropic and DeepSeek), never a `github-copilot/` model: `quick` tries `openai/gpt-6-luna`, then `anthropic/claude-haiku-5-5`; `standard` has `deepseek/deepseek-flash`; `high` tries `anthropic/claude-sonnet-5-5`, then `openai/gpt-6.1-sol`; `premium` tries `anthropic/claude-opus-5-5`, then `openai/gpt-6-astra`. A tier may be left out: it keeps its default. Only models the owner allows for subagents are usable, and a model with a problem now is skipped; then the nearer tiers are tried. DeepSeek is skipped in its peak hours. `plan` and `review` floor at `high`; `implement`, `debug`, `refactor`, `research` and `operate` floor at `standard`.
 
 ## Rule v1 and assign mode
 
@@ -45,7 +45,7 @@ The bench measured the worker models on replayed tasks and froze a rule that pre
 The route goes on the desk thread as `route`, with 1 event line:
 
 ```text
-Route: implement (kind 0.82), complexity 1.8/3, demand 1.9 → high: github-copilot/claude-sonnet-5.5, thinking medium (no worker named; profile: github-copilot/claude-opus-5.5; shadow, not applied)
+Route: implement (kind 0.82), complexity 1.8/3, demand 1.9 → high: anthropic/claude-sonnet-5-5, thinking medium (no worker named; profile: anthropic/claude-opus-5-5; shadow, not applied)
 ```
 
 With a named worker the line is shorter, and it says which model really runs. A route is stored in a memo of the tool call, so a replayed delegation reads the first answer and Jev is never asked twice.

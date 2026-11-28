@@ -289,6 +289,20 @@ test("parseAnalysis throws on an unknown kind", () => {
     );
 });
 
+// ─── The default tiers ──────────────────────────────────────────────────────
+
+test("DEFAULT_TIERS names no github-copilot model, and each tier keeps at least 1 model", () => {
+    for (const [tier, choice] of Object.entries(DEFAULT_TIERS)) {
+        assert.ok(choice.models.length >= 1, `${tier} has no model`);
+
+        for (const model of choice.models) {
+            assert.ok(!model.startsWith("github-copilot/"), `${tier} names ${model}`);
+        }
+
+        assert.equal(new Set(choice.models).size, choice.models.length, `${tier} repeats a model`);
+    }
+});
+
 // ─── The decision ───────────────────────────────────────────────────────────
 
 test("decide reads the demand formula, and rounds it to a tier", () => {
@@ -302,13 +316,13 @@ test("decide reads the demand formula, and rounds it to a tier", () => {
     // 0.55 * 1.8 + 0.45 * 1.5 = 1.665, rounded to 2 places.
     assert.equal(decision.demand, 1.67);
     assert.equal(decision.tier, "high");
-    assert.equal(decision.model, "github-copilot/claude-sonnet-5.5");
+    assert.equal(decision.model, "anthropic/claude-sonnet-5-5");
     assert.equal(decision.thinking, "medium");
 });
 
 test("decide lifts the demand when the work needs deep reasoning, and lowers it when it does not", () => {
     const options = {
-        allowed: ["github-copilot/claude-opus-5.5"],
+        allowed: ["anthropic/claude-opus-5-5"],
         unusable: new Set(),
         at: NOON,
         tiers: DEFAULT_TIERS,
@@ -351,16 +365,14 @@ test("decide takes a model from a lower tier when the kind's confidence is low",
 
 test("decide skips DeepSeek in its peak hours", () => {
     const options = { unusable: new Set(), tiers: DEFAULT_TIERS };
-    const allowed = [...DEFAULT_TIERS.standard.models];
+    const allowed = [...DEFAULT_TIERS.standard.models, ...DEFAULT_TIERS.high.models];
+    const work = analysis({ complexity: 1, capability: 1, deepReasoning: 0.4 });
+    const noon = decide(work, { ...options, allowed, at: NOON });
+    const peak = decide(work, { ...options, allowed, at: PEAK });
 
-    assert.equal(
-        decide(analysis(), { ...options, allowed, at: NOON }).model,
-        "deepseek/deepseek-flash",
-    );
-    assert.equal(
-        decide(analysis(), { ...options, allowed, at: PEAK }).model,
-        "github-copilot/gemini-3.8-flash",
-    );
+    // DeepSeek is the only standard model: in its peak, the next tier up is tried.
+    assert.deepEqual([noon.tier, noon.model], ["standard", "deepseek/deepseek-flash"]);
+    assert.deepEqual([peak.tier, peak.model], ["high", "anthropic/claude-sonnet-5-5"]);
     assert.equal(inDeepseekPeak(PEAK), true);
     assert.equal(inDeepseekPeak(NOON), false);
 });
@@ -368,7 +380,7 @@ test("decide skips DeepSeek in its peak hours", () => {
 test("decide skips a model that is not allowed or that cannot be used now", () => {
     const decision = decide(analysis({ complexity: 0.2, capability: 0.2, deepReasoning: 0.1 }), {
         allowed: [...DEFAULT_TIERS.quick.models],
-        unusable: new Set(["github-copilot/gpt-6-luna"]),
+        unusable: new Set(["openai/gpt-6-luna"]),
         at: NOON,
         tiers: DEFAULT_TIERS,
     });
@@ -393,7 +405,7 @@ test("decide tries the nearer tiers in turn: +1, -1, +2, -2", () => {
     assert.equal(
         decide(analysis({ kind: "implement", complexity: 2, capability: 2, deepReasoning: 0.4 }), {
             ...options,
-            allowed: ["github-copilot/claude-opus-5.5", "anthropic/claude-haiku-5-5"],
+            allowed: ["anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5"],
         }).tier,
         "premium",
     );
@@ -498,16 +510,16 @@ test("routeLine says what the router would pick, in shadow mode", () => {
         deepReasoning: 0.4,
         demand: 1.9,
         tier: "high",
-        model: "github-copilot/claude-sonnet-5.5",
+        model: "anthropic/claude-sonnet-5-5",
         thinking: "medium",
-        profileModel: "github-copilot/claude-opus-5.5",
+        profileModel: "anthropic/claude-opus-5-5",
         reason: "shadow: recorded only",
         at: NOON,
     });
 
     assert.equal(
         line,
-        "Route: implement (kind 0.82), complexity 1.8/3, demand 1.9 → high: github-copilot/claude-sonnet-5.5, thinking medium (no worker named; profile: github-copilot/claude-opus-5.5; shadow, not applied)",
+        "Route: implement (kind 0.82), complexity 1.8/3, demand 1.9 → high: anthropic/claude-sonnet-5-5, thinking medium (no worker named; profile: anthropic/claude-opus-5-5; shadow, not applied)",
     );
 });
 
@@ -516,11 +528,11 @@ test("routeLine says a named worker won, a failure, and the mode being off", () 
         routeLine({
             mode: "shadow",
             status: "explicit",
-            worker: "github-copilot/claude-sonnet-5.5",
+            worker: "anthropic/claude-sonnet-5-5",
             reason: "the supervisor named the worker",
             at: NOON,
         }),
-        "Route: worker github-copilot/claude-sonnet-5.5 named by the supervisor; the router did not run",
+        "Route: worker anthropic/claude-sonnet-5-5 named by the supervisor; the router did not run",
     );
     assert.equal(
         routeLine({
@@ -548,16 +560,16 @@ test("routeLine says a worker runs beside the router's suggestion, and a failure
         deepReasoning: 0.4,
         demand: 1.94,
         tier: "high" as const,
-        model: "github-copilot/claude-sonnet-5.5",
+        model: "anthropic/claude-sonnet-5-5",
         thinking: "medium",
-        profileModel: "github-copilot/claude-opus-5.5",
+        profileModel: "anthropic/claude-opus-5-5",
         reason: "shadow: recorded only",
         at: NOON,
     };
 
     assert.equal(
         routeLine({ ...shadow, worker: "deepseek/deepseek-flash" }),
-        "Route: high: github-copilot/claude-sonnet-5.5 (implement 1.9); named deepseek/deepseek-flash runs; shadow",
+        "Route: high: anthropic/claude-sonnet-5-5 (implement 1.9); named deepseek/deepseek-flash runs; shadow",
     );
     assert.equal(
         routeLine({
@@ -753,7 +765,7 @@ test("the module routes a masked brief in shadow mode, and hides its key", async
 
     const fetchStub = stubFetch(async () => new Response(JSON.stringify(ANSWER)));
     const router = loadRouter({ mode: "shadow", typesafeApiKey: KEY }, [
-        "github-copilot/claude-sonnet-5.5",
+        "anthropic/claude-sonnet-5-5",
         "deepseek/deepseek-flash",
     ]);
 
@@ -763,7 +775,7 @@ test("the module routes a masked brief in shadow mode, and hides its key", async
         const route = await router.api.route({
             brief: "Fix frostbox at https://frostbox.lan:8080/x and 192.168.1.4; mail me@example.com",
             startAt: NOON,
-            profileModel: "github-copilot/claude-opus-5.5",
+            profileModel: "anthropic/claude-opus-5-5",
         });
 
         assert.equal(fetchStub.calls.length, 1);
@@ -777,8 +789,8 @@ test("the module routes a masked brief in shadow mode, and hides its key", async
         assert.equal(sent.includes(KEY), false, "the key goes in the header only");
         assert.equal(route.status, "shadow");
         assert.equal(route.tier, "high");
-        assert.equal(route.model, "github-copilot/claude-sonnet-5.5");
-        assert.equal(route.profileModel, "github-copilot/claude-opus-5.5");
+        assert.equal(route.model, "anthropic/claude-sonnet-5-5");
+        assert.equal(route.profileModel, "anthropic/claude-opus-5-5");
         assert.match(route.line, /shadow, not applied/);
         assert.equal(JSON.stringify(route).includes(KEY), false);
     } finally {
@@ -832,7 +844,7 @@ test("the key goes out of the brief, and out of the Jev model and id", async () 
             }),
     );
     const router = loadRouter({ mode: "shadow", typesafeApiKey: KEY }, [
-        "github-copilot/claude-sonnet-5.5",
+        "anthropic/claude-sonnet-5-5",
     ]);
 
     try {
@@ -858,16 +870,16 @@ test("the module skips a model it cannot resolve, and a named worker needs no ca
     const fetchStub = stubFetch(async () => new Response(JSON.stringify(ANSWER)));
     const router = loadRouter(
         { mode: "shadow", typesafeApiKey: KEY },
-        ["github-copilot/claude-sonnet-5.5", "github-copilot/gpt-6.1-sol"],
-        ["github-copilot/claude-sonnet-5.5"],
+        ["anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"],
+        ["anthropic/claude-sonnet-5-5"],
     );
 
     try {
         const route = await router.api.route({ brief: "x", startAt: NOON });
 
-        assert.equal(route.model, "github-copilot/gpt-6.1-sol");
+        assert.equal(route.model, "openai/gpt-6.1-sol");
 
-        const named = router.api.explicit({ worker: "github-copilot/claude-sonnet-5.5" });
+        const named = router.api.explicit({ worker: "anthropic/claude-sonnet-5-5" });
 
         assert.equal(named.status, "explicit");
         assert.equal(fetchStub.calls.length, 1, "explicit makes no call");
@@ -934,7 +946,7 @@ test("a named worker is routed all the same: 1 Jev call, masking as before, and 
 
     const fetchStub = stubFetch(async () => new Response(JSON.stringify(ANSWER)));
     const router = loadRouter({ mode: "shadow", typesafeApiKey: KEY }, [
-        "github-copilot/claude-sonnet-5.5",
+        "anthropic/claude-sonnet-5-5",
         "deepseek/deepseek-flash",
     ]);
 
@@ -942,7 +954,7 @@ test("a named worker is routed all the same: 1 Jev call, masking as before, and 
         const route = await router.api.route({
             brief: "Fix frostbox at 192.168.1.4; mail me@example.com",
             startAt: NOON,
-            profileModel: "github-copilot/claude-opus-5.5",
+            profileModel: "anthropic/claude-opus-5-5",
             worker: "deepseek/deepseek-flash",
         });
         const sent = String(fetchStub.calls[0]!.init.body);
@@ -958,11 +970,11 @@ test("a named worker is routed all the same: 1 Jev call, masking as before, and 
         );
         assert.equal(route.status, "shadow");
         assert.equal(route.worker, "deepseek/deepseek-flash");
-        assert.equal(route.model, "github-copilot/claude-sonnet-5.5");
-        assert.equal(route.profileModel, "github-copilot/claude-opus-5.5");
+        assert.equal(route.model, "anthropic/claude-sonnet-5-5");
+        assert.equal(route.profileModel, "anthropic/claude-opus-5-5");
         assert.match(
             route.line,
-            /^Route: high: github-copilot\/claude-sonnet-5\.5 \(implement 2\.0\); named deepseek\/deepseek-flash runs; shadow$/,
+            /^Route: high: anthropic\/claude-sonnet-5-5 \(implement 2\.0\); named deepseek\/deepseek-flash runs; shadow$/,
         );
 
         const plain = await router.api.route({ brief: "x", startAt: NOON });
@@ -1056,7 +1068,7 @@ test("features: the Jev fields come from the analysis, at 2 decimals, and the de
     assert.equal(
         judged.demand,
         decide(analysis({ complexity: 1.8, capability: 1.5, deepReasoning: 0.4 }), {
-            allowed: ["github-copilot/claude-sonnet-5.5"],
+            allowed: ["anthropic/claude-sonnet-5-5"],
             unusable: new Set(),
             at: NOON,
             tiers: DEFAULT_TIERS,
@@ -1409,7 +1421,7 @@ test("every route records features and the brief's hash: shadow, off, no key, an
 
     try {
         const shadow = loadRouter({ mode: "shadow", typesafeApiKey: KEY }, [
-            "github-copilot/claude-sonnet-5.5",
+            "anthropic/claude-sonnet-5-5",
         ]);
         const route = await shadow.api.route(request);
 
@@ -1449,7 +1461,7 @@ test("every route records features and the brief's hash: shadow, off, no key, an
 
     try {
         const router = loadRouter({ mode: "shadow", typesafeApiKey: KEY }, [
-            "github-copilot/claude-sonnet-5.5",
+            "anthropic/claude-sonnet-5-5",
         ]);
         const failed = await router.api.route(request);
 
@@ -1776,7 +1788,7 @@ test("readLiveTiers reads a comma list of bands, once each, and notes an unknown
 });
 
 const PICK = {
-    model: "github-copilot/gpt-6-luna",
+    model: "openai/gpt-6-luna",
     thinking: "high",
     control: "deepseek/deepseek-flash",
 };
@@ -1898,7 +1910,7 @@ test("routeLine says the band, the pick, the arm and the assignment of a v1 rout
     );
     assert.equal(
         routeLine({ ...base, model: PICK.model, thinking: "high" }),
-        "Route: v1 easy: github-copilot/gpt-6-luna, thinking high (implement 2.0); shadow, not applied",
+        "Route: v1 easy: openai/gpt-6-luna, thinking high (implement 2.0); shadow, not applied",
     );
     assert.equal(
         routeLine({ ...base, arm: "B" }),
@@ -1963,12 +1975,12 @@ async function ruleRouter(
     const held: Record<string, unknown> = { typesafeApiKey: KEY, ...settings };
     const router = loadRouter(
         held,
-        options.allowed ?? [PICK.model, PICK.control, "github-copilot/claude-sonnet-5.5"],
+        options.allowed ?? [PICK.model, PICK.control, "anthropic/claude-sonnet-5-5"],
     );
     const request = {
         brief: "Change store.go in bketelsen/pi-pocket-team\n\nStop when: the tests pass",
         startAt: NOON,
-        profileModel: "github-copilot/claude-opus-5.5",
+        profileModel: "anthropic/claude-opus-5-5",
         repoDirs: [repo.dir],
         roster: ["bketelsen/pi-pocket-team", "frostyard/test"],
         shift: true,
@@ -2012,7 +2024,7 @@ test("an eligible shift records tierRule v1 and its band; with no pick it assign
         assert.equal(route.arm, undefined);
         assert.equal(route.assigned, undefined);
         assert.deepEqual(route.notes, [`no pick for ${route.tier}: no assignment`]);
-        assert.equal(route.profileModel, "github-copilot/claude-opus-5.5");
+        assert.equal(route.profileModel, "anthropic/claude-opus-5-5");
         assert.match(route.line, /^Route: v1 (easy|medium|hard): no pick/);
         assert.equal(setup.fetchStub.calls.length, 1, "1 Jev call");
     } finally {
@@ -2131,8 +2143,8 @@ test("assign: a router.json pick on a live band gives arm A the pick at its thin
         assert.equal(a.thinking, "high");
         assert.equal(a.experiment, "T1064-live-1");
         assert.equal(a.reason, "assign: arm A");
-        assert.equal(a.profileModel, "github-copilot/claude-opus-5.5", "the profile model stays");
-        assert.match(a.line, /arm A assigned github-copilot\/gpt-6-luna, thinking high/);
+        assert.equal(a.profileModel, "anthropic/claude-opus-5-5", "the profile model stays");
+        assert.match(a.line, /arm A assigned openai\/gpt-6-luna, thinking high/);
 
         const b = await setup.router.api.route({ ...setup.request, threadId: ARM_B });
 
