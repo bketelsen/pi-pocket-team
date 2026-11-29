@@ -30915,7 +30915,7 @@ process.stdout.write(JSON.stringify({ data: { viewer: { login: "github-viewer" }
             return folder;
         };
 
-        async function clerkContext(name: string, digest: { minutes: number; clerk?: [] }) {
+        async function clerkContext(name: string, digest: { minutes: number; clerk?: string[] }) {
             const source = await supervisor(name);
             const clerkSession = await newSession(app, newFolder(`${name}-clerk`));
             const key = String(Number(source));
@@ -30949,6 +30949,7 @@ process.stdout.write(JSON.stringify({ data: { viewer: { login: "github-viewer" }
                         delete clerks[key];
                     }
                 }, context);
+                await app.commands.updateSession(clerkSession, owner(app), { archived: true });
             }
         }
 
