@@ -1666,13 +1666,26 @@ describe("the journal at the desk", () => {
         journalOn({ model: "test/fake" });
         const shared = globalThis as unknown as Record<symbol, unknown>;
         let calls = 0;
-        let release: (() => void) | undefined;
+        let cut = false;
 
-        // The call hangs until the test lets it go: the restart comes first.
-        shared[JOURNAL_COMPLETE] = async () => {
+        // The call hangs, as a slow model does, and ends only when the phase's signal cuts it off: the stop of the server.
+        // An answer that the test let go during the close would race the stop's abort of the phase, and since Pi Pocket
+        // 0.31.0 its commit wins that race: the signal makes the cut certain.
+        shared[JOURNAL_COMPLETE] = async (
+            _system: string,
+            _content: string,
+            signal?: AbortSignal,
+        ) => {
             calls += 1;
-            await new Promise<void>((resolve) => {
-                release = resolve;
+            await new Promise<void>((_resolve, reject) => {
+                signal?.addEventListener(
+                    "abort",
+                    () => {
+                        cut = true;
+                        reject(new Error("cut off"));
+                    },
+                    { once: true },
+                );
             });
 
             return "A late answer that nobody stores.";
@@ -1685,16 +1698,14 @@ describe("the journal at the desk", () => {
             await say(app, source, "desk sync test");
             await until(() => calls === 1, "the call");
 
-            const closing = app.close();
-
-            release?.();
-            await closing;
+            await app.close();
             app = await openApp(model, dataDir, () => Date.now() + shift);
             await drained();
 
             const closed = (await deskState())?.threads[id]?.closed;
             const { note } = await noteOf(closed?.at ?? Date.now());
 
+            assert.equal(cut, true, "the stop cut the call off");
             assert.equal(calls, 1, "the call started once");
             assert.match(note, new RegExp(`<!-- pocket-journal:${id} -->`));
             assert.match(note, /finished “a call cut by a restart”/, "the template");

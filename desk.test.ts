@@ -110,6 +110,9 @@ import {
     type Clerk,
     digestConfig,
     digestMessages,
+    deskPerson,
+    deskRequestId,
+    yieldContinue,
     deskTime,
     digestText,
     enqueueDigest,
@@ -14734,6 +14737,71 @@ describe("the digest's rules", () => {
         assert.deepEqual(digestMessages(5, {}), []);
     });
 
+    test("a desk message's person: the stored owner, else the first candidate that is the owner, and only an owner", () => {
+        const roles: Record<string, string> = { brian: "owner", guest: "guest", viewer: "viewer" };
+        const roleOf = (id: string) => roles[id];
+        const state = empty();
+
+        // No candidate, or only people who are not the owner: no person, and nothing stored.
+        assert.equal(deskPerson(state, [], roleOf), undefined);
+        assert.equal(
+            deskPerson(state, [undefined, "", "guest", "viewer", "nobody"], roleOf),
+            undefined,
+        );
+        assert.equal("owner" in state, false);
+
+        // An id with a colon could never stand in a request id's person part.
+        roles["p:brian"] = "owner";
+        assert.equal(deskPerson(state, ["p:brian"], roleOf), undefined);
+
+        // The first owner among the candidates, stored.
+        assert.equal(deskPerson(state, ["guest", undefined, "brian"], roleOf), "brian");
+        assert.equal(state.owner, "brian");
+        // Then the stored owner comes first, also with no candidate.
+        roles.other = "owner";
+        assert.equal(deskPerson(state, ["other"], roleOf), "brian");
+        assert.equal(deskPerson(state, [], roleOf), "brian");
+
+        // A stored id that is no longer the owner goes: the next owner candidate, or none.
+        roles.brian = "guest";
+        assert.equal(deskPerson(state, ["other"], roleOf), "other");
+        assert.equal(state.owner, "other");
+        delete roles.other;
+        assert.equal(deskPerson(state, ["guest"], roleOf), undefined);
+        assert.equal("owner" in state, false);
+
+        // A Pi Pocket without `roleOf` cannot check: no person, and the stored state stays.
+        state.owner = "brian";
+        assert.equal(deskPerson(state, ["brian"], undefined), undefined);
+        assert.equal(state.owner, "brian");
+    });
+
+    test("a desk message's request id names the person, keeps the key, and is never wrapped twice", () => {
+        assert.equal(deskRequestId(undefined, "x.desk.digest:5:2"), "x.desk.digest:5:2");
+        assert.equal(deskRequestId("owner-1", "x.desk.digest:5:2"), "p:owner-1:x.desk.digest:5:2");
+        assert.equal(
+            deskRequestId("owner-1", "x.desk.answered:T1a:1"),
+            "p:owner-1:x.desk.answered:T1a:1",
+        );
+        assert.equal(
+            deskRequestId("owner-1", "p:owner-1:x.desk.plan:k"),
+            "p:owner-1:x.desk.plan:k",
+        );
+        assert.equal(deskRequestId("owner-1", "u:owner-1:typed"), "u:owner-1:typed");
+        // Pocket reads the person as the part between the first 2 colons (`requestPerson`).
+        assert.equal(
+            /^([up]):([^:]+):/.exec(deskRequestId("owner-1", "x.desk.plan:a:b"))?.[2],
+            "owner-1",
+        );
+    });
+
+    test("an onYield continue is the tagged form of Pi Durable 1.7, and keeps `continue` for older releases", () => {
+        assert.deepEqual(yieldContinue("Desk queue: T1"), {
+            kind: "continue",
+            continue: "Desk queue: T1",
+        });
+    });
+
     test("take: the items, an empty box, the number, and 1 scheduled time gone", () => {
         const state = empty();
         const due = enqueueDigest(state, 5, made("a", "closed"), 5000, config(15));
@@ -15593,6 +15661,8 @@ describe("Clerk bounded-context rotation", () => {
         const host = {
             subagentModels: () => ["faux/faux-2"],
             heldBack: () => undefined,
+            // A digest's take names the person Pi works for in the session (`deskMessageId`): here, nobody.
+            requesterOf: () => undefined,
             notice: (_level: string, text: string) => notices.push(text),
             linkedSessions: {
                 archive: async (_source: number, request: { to: string }) => {
@@ -24001,6 +24071,51 @@ describe("the desk in a Pi Pocket", () => {
             );
         });
 
+        test("a page answer's message works for the owner: Pi still works for him in the supervisor's session", async () => {
+            const source = await supervisor("page-requester");
+            let askId = "";
+
+            await app.harness.commit(async (tx) => {
+                const state = await tx.doc(DeskThreads);
+                const opened = openThread(state, {
+                    key: "x.test.page-requester",
+                    supervisor: Number(source),
+                    agents: ["duncan"],
+                    repo: "frostyard/test",
+                    title: "A decision for the owner",
+                    at: Date.now(),
+                });
+                const asked = addAsk(state, {
+                    thread: opened.thread.id,
+                    text: "Merge it?",
+                    key: "x.test.page-requester:1",
+                    by: "Odrade",
+                    supervisor: Number(source),
+                    at: Date.now(),
+                });
+
+                askId = "askId" in asked ? asked.askId : "";
+                // No owner is stored yet: the desk learns it in the commit that makes the message.
+                delete state.owner;
+            }, context);
+
+            const text = `[desk] ${askId} answered by ${owner(app).name}: yes`;
+            const told = async () =>
+                (await modelTexts(app, source)).filter((each) =>
+                    each.startsWith(JSON.stringify(text)),
+                ).length;
+
+            assert.equal((await call(`asks/${askId}/answer`, { words: "yes" })).status, 200);
+            await until(async () => (await told()) === 1, "the supervisor's message", 20_000);
+            await until(() => !app.isBusy(source), "the supervisor to settle", 20_000);
+
+            // Since Pi Pocket 0.31.0, a message with no person makes the session work for nobody: no linked session,
+            // no subagent, no approval, and a restart stops its run. The desk's message names the owner.
+            assert.equal(app.attribution.requesterOf(source), owner(app).id);
+            assert.deepEqual(await app.linkedSessions.list(source), []);
+            assert.equal((await deskState())?.owner, owner(app).id, "the owner is stored");
+        });
+
         test("with the digest on, a page answer is 1 item, and its kind sends it at once or not", async () => {
             writeFileSync(configPath, JSON.stringify({ digest: { minutes: 15 }, cap: 100 }));
 
@@ -32177,7 +32292,12 @@ process.stdout.write(JSON.stringify({ data: { viewer: { login: "github-viewer" }
             ) {
                 const done = Reflect.apply(original, this, [id, draft, at]) as Promise<unknown>;
 
-                if (!String(draft.requestId ?? "").startsWith(prefix)) {
+                // The desk's message names the person Pi works for: `p:<owner>:x.desk.digest:…`.
+                if (
+                    !String(draft.requestId ?? "")
+                        .replace(/^p:[^:]+:/, "")
+                        .startsWith(prefix)
+                ) {
                     return done;
                 }
 
@@ -32265,6 +32385,11 @@ process.stdout.write(JSON.stringify({ data: { viewer: { login: "github-viewer" }
 
                 assert.equal(seen.length, 2, "1 more submit after the restart");
                 assert.deepEqual(seen[1], seen[0], "the same request id and text");
+                assert.equal(
+                    seen[0]?.requestId.startsWith(`p:${owner(app).id}:${prefix}`),
+                    true,
+                    "the owner's message",
+                );
                 assert.match(seen[0]?.text ?? "", /\[desk\] the Clerk escalates \(urgent\): go/);
                 assert.doesNotMatch(seen[0]?.text ?? "", /stale/);
 
