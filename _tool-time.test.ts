@@ -290,6 +290,9 @@ test("Team start briefs and team_message deliveries carry the clock, not tool re
 
             assert.match(followUp, CLOCK_LINE);
             assert.equal(followUp.split("\n").filter((line) => CLOCK_LINE.test(line)).length, 1);
+            // The tool result reaches the source's model by its own path, after or before the follow-up arrives
+            // (bketelsen/pi-pocket-team#297): wait for it.
+            await until(() => results.length === 2, "both Team tools returned");
             assert.equal(results.length, 2, "both Team tools returned");
             assert(
                 results.every((text) => !text.includes("Current time")),
