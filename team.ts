@@ -2104,8 +2104,8 @@ export const LINKED_UI_BLOCK =
  * exception covers the built-in `ask` tool only.
  *
  * Known gap: Team's starts admit the first message before they write the Identity document, and Pocket gives a start no
- * trusted place for the identity before that (bketelsen/pi-pocket-team#298). A session with no identity is not held, so
- * the first turn of a linked task relies on the rule in its first message. Its starter's identity is no proof of its own.
+ * trusted place for the identity before that (bketelsen/pi-pocket-team#298). A session whose identity cannot be resolved
+ * is not held, so the first turn of a linked task can rely only on the rule in its first message. Its starter's identity is no proof of its own.
  *
  * A document read that fails blocks nothing, as for the private guard: the identity text still carries the rule. A
  * profile that cannot be read counts as not private, as in the section (`isPrivateAgent`), so the block follows the
@@ -6394,7 +6394,7 @@ export default function createTeam(host: Host, web: Web) {
      * A linked task of a team agent must not show a `ui` card (Pi Pocket 0.31 Surfaces): the call waits up to 7 days in
      * a session nobody watches, and the desk does not see it. The decision is `linkedUiBlock`; the identity text says the
      * same rule (`LINKED_ASK_RULE`). On an older Pocket, no `ui` tool exists, and this hook never blocks. The first turn
-     * of a linked task, before Team writes its identity, is not held (bketelsen/pi-pocket-team#298).
+     * of a linked task is not held while its identity cannot be resolved yet (bketelsen/pi-pocket-team#298).
      */
     const uiGuard = hook(ToolTask, {
         beforeTool: async (call, api, context) => {

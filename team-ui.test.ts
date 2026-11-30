@@ -209,12 +209,17 @@ const blocks = async (id: ConversationId): Promise<number> =>
 const offered = async (id: ConversationId) =>
     assert.doesNotMatch(await said(id), /Tool ui is not available/);
 
-/** A linked task of Duncan's, started by the Team route, with `message` as its first message. */
-async function linkedTask(message: string, key: string): Promise<ConversationId> {
+/**
+ * A linked task of Duncan's, started by the Team route with a first message that calls no tool, then sent `words`. The
+ * route admits the first message before it writes the Identity document, and the hook does not hold a session with no
+ * identity yet (bketelsen/pi-pocket-team#298): so the `ui` call comes in a later turn, after the route answered and the
+ * first turn ended, when the identity is stored.
+ */
+async function linkedTask(words: string, key: string): Promise<ConversationId> {
     const started = await call(`session/${source}/start`, {
         agent: "duncan",
         repository: "frostyard/notes",
-        message,
+        message: "HELLO",
         key,
     });
 
@@ -226,6 +231,17 @@ async function linkedTask(message: string, key: string): Promise<ConversationId>
         Number(source),
         "a linked session",
     );
+    await until(
+        async () => !app.isBusy(child) && /echo: /.test(await said(child)),
+        "the first turn ended",
+        20_000,
+    );
+    assert.equal(
+        (await app.harness.snapshot(Identity, child, context))?.persona?.id,
+        "duncan",
+        "the identity is stored before the ui call",
+    );
+    await say(app, child, words);
     await until(() => settled(child), "the linked task settled", 20_000);
     await offered(child);
 

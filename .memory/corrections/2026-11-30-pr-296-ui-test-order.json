@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-30",
+  "scope": "team ui guard tests",
+  "correction": "A test that expects the ui guard to block in a Team-started linked task makes the ui call in a later turn, after the start route answered, the first turn ended and the Identity document is stored: a call in the first message races the identity write, and the guard rightly lets it pass.",
+  "evidence": "https://github.com/bketelsen/pi-pocket-team/pull/296; re-review 2 (openai/gpt-6.2-sol) at head 6bd29cc03b3a5c2978349b0a9be8e4910173394c, blocking finding 1 (the positive integration tests sent the ui call in the first message, so they could fail when the hook behaves as specified).",
+  "promoted_to": "team-ui.test.ts: linkedTask starts with a message that calls no tool, waits for the first turn and asserts the stored identity, then sends the ui call"
+}
