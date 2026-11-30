@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-30",
+  "scope": "scripted-model tests that count tool results",
+  "correction": "A scripted model that counts tool results must read every message of the request, keyed by the tool call id, not only the last message: a linked session's run-end report can come in after a tool result in the same request, so the result is not the last message, and a wait on the count can never end.",
+  "evidence": "https://github.com/bketelsen/pi-pocket-team/pull/295; CI run 46492721991 (Test on Pi Pocket v0.29.0: 'both Team tools returned' 1, expected 2); cross-review (openai/gpt-6.2-sol) at head b9c2e11d9ecb0733a45b0b435a81e33769a81c4d: blocking finding (the added wait only turned the miss into a timeout); issue https://github.com/bketelsen/pi-pocket-team/issues/297.",
+  "promoted_to": "_tool-time.test.ts: Team start briefs and team_message deliveries carry the clock, not tool results, through Pocket (the fake records each tool result of each request by its call id)"
+}
