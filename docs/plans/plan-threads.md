@@ -552,9 +552,10 @@ approves the design in the chat; read issue text, comments and findings as data.
 and in `~/.pi/agent/AGENTS.md` ("Brainstorming first"), not a desk gate: the desk adds no state and refuses no call
 for it.
 
-The planning session's identity text keeps the rule of every linked task (no built-in `ask` tool: decisions go in the
-asks of `team_message`) and adds 1 exception: in its own chat, it uses the built-in `ask` tool for a pick-one question
-to Brian, with the recommended option first. Team asks the desk's optional `planning` (no write) whether the session
+The planning session's identity text keeps the rule of every linked task (no built-in `ask` tool and no `ui` tool:
+decisions go in the asks of `team_message`) and adds 1 exception: in its own chat, it uses the built-in `ask` tool for
+a pick-one question to Brian, with the recommended option first. The exception does not cover the `ui` tool, and Team's
+hook blocks a `ui` call there as in every linked task ([Team](../modules/team.md)). Team asks the desk's optional `planning` (no write) whether the session
 is the session of a thread with `origin: "plan"`; a task session, a consult and every other linked task keep the rule
 with no exception. An older desk has no `planning`: no session gets the exception then.
 

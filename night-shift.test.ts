@@ -1198,7 +1198,10 @@ describe("workers", () => {
         assert.equal(goal.worker, "faux/faux-2");
         assert.equal(goal.rounds[0]?.worker, "faux/faux-2");
         assert.match(sectionRequest, /give execution to subagents on `faux\/faux-2`/);
-        assert.match(sectionRequest, /Never call the built-in `ask` tool in a round/);
+        assert.match(
+            sectionRequest,
+            /Never call the built-in `ask` tool or the `ui` tool in a round: their cards wait for a person/,
+        );
         assert.match(statusCard(goal, Date.now()), /Worker: faux\/faux-2/);
 
         const plain = await session("worker-plain");

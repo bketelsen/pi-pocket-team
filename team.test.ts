@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createHandler } from "./_pocket/src/server/http.ts";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import type { Host } from "./_pocket.d.ts";
 import createTeam, * as teamModule from "./team.ts";
 import {
@@ -33,6 +34,9 @@ import {
     FRONT_DOOR_DESK_OFF,
     Identity,
     identityText,
+    LINKED_ASK_RULE,
+    LINKED_UI_BLOCK,
+    linkedUiBlock,
     MESSAGE_LIMITS,
     pickSupervisor,
     PLANNING_ASK_EXCEPTION,
@@ -1416,10 +1420,11 @@ test("drop-in identities, named delegation, HTTP permissions, replay and restart
         assert.equal(app.cwdOf(id), work);
         // A specialist can't create a second layer of agents.
         await say(app, child, "delegate test");
-        // A specialist's linked task names the asks of team_message, not the built-in ask tool, for Brian's decisions.
+        // A specialist's linked task names the asks of team_message, not the built-in ask tool or the ui tool, for
+        // Brian's decisions.
         assert.match(
             requestContext,
-            /In a linked task, never call the built-in `ask` tool: its card waits only in this session, and the desk does not see it\. Put the decision in the asks of team_message\./,
+            /In a linked task, never call the built-in `ask` tool or the `ui` tool: their cards wait only in this session, and the desk does not see them\. Put the decision in the asks of team_message\./,
         );
         // A specialist's linked task is no planning session: it gets no exception to that rule.
         assert.equal(requestContext.includes(PLANNING_ASK_EXCEPTION.slice(0, 60)), false);
@@ -1565,7 +1570,9 @@ test("identityText: only a planning session gets the exception to the rule on th
         repositories: {},
     });
     const rule =
-        "In a linked task, never call the built-in `ask` tool: its card waits only in this session, and the desk does not see it. Put the decision in the asks of team_message.";
+        "In a linked task, never call the built-in `ask` tool or the `ui` tool: their cards wait only in this session, and the desk does not see them. Put the decision in the asks of team_message.";
+
+    assert.equal(LINKED_ASK_RULE, rule);
     const planning = identityText(persona("agent"), false, true);
     const linked = identityText(persona("agent"));
 
@@ -1575,7 +1582,7 @@ test("identityText: only a planning session gets the exception to the rule on th
     assert(planning.indexOf(rule) < planning.indexOf(PLANNING_ASK_EXCEPTION));
     assert.match(
         PLANNING_ASK_EXCEPTION,
-        /planning session \(the session of a desk thread with origin plan\)\. In its chat, use the built-in `ask` tool for a pick-one question to Brian, with the recommended option first\./,
+        /planning session \(the session of a desk thread with origin plan\)\. In its chat, use the built-in `ask` tool for a pick-one question to Brian, with the recommended option first\. The exception does not cover the `ui` tool\./,
     );
 
     // Every other linked task keeps the rule, with no exception.
@@ -1594,6 +1601,106 @@ test("identityText: only a planning session gets the exception to the rule on th
             identityText(persona(role), personal, false),
         );
     }
+});
+
+test("identityText: only an agent's text carries the rule on the ask and ui tools", () => {
+    const persona = (role: "agent" | "supervisor" | "clerk") => ({
+        id: "duncan",
+        name: "Duncan Idaho",
+        role,
+        model: "",
+        instructions: "# Duncan Idaho\nOwn the code.",
+        repositories: {},
+    });
+
+    assert(identityText(persona("agent")).includes(LINKED_ASK_RULE));
+    assert.equal(identityText(persona("supervisor")).includes("`ui` tool"), false);
+    assert.equal(identityText(persona("clerk")).includes("`ui` tool"), false);
+    assert.equal(identityText(persona("agent"), true).includes("`ui` tool"), false);
+});
+
+test("linkedUiBlock: a ui call is blocked only in a linked session of a team agent", async () => {
+    const folder = join(root, "ui-guard-agents");
+    const duncanHome = join(root, "ui-guard-duncan-home");
+
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(duncanHome, { recursive: true });
+    writeFileSync(
+        join(folder, "duncan.md"),
+        `---\nmodel: faux/faux-2\nhome: ${duncanHome}\n---\n# Duncan Idaho\n`,
+    );
+    writeFileSync(join(folder, "chani.md"), "---\nprivate: true\n---\n# Chani\n");
+
+    const persona = (id: string, role: "agent" | "supervisor" | "clerk") => ({
+        id,
+        name: id,
+        role,
+        model: "",
+        instructions: `# ${id}`,
+        repositories: {},
+    });
+    /** A reader for session 7: its identity, Pocket's session list with its record, and its folder. */
+    const reader = (identity: object | undefined, record: unknown, cwd?: string) => ({
+        snapshot: async ({ definition: doc }: { definition: { kind: string } }) =>
+            doc.kind === "x.team.identity"
+                ? identity === undefined
+                    ? undefined
+                    : { persona: identity }
+                : doc.kind === "pi.agent"
+                  ? cwd === undefined
+                      ? undefined
+                      : { cwd }
+                  : { items: record === undefined ? {} : { "7": record } },
+    });
+    const linked = { id: 7, linkedFrom: { id: 3 } };
+    const own = { id: 7 };
+    const block = (name: string, read: ReturnType<typeof reader>) =>
+        linkedUiBlock(name, read as never, 7 as ConversationId, context, folder);
+
+    // A team agent's linked task: the ui call is blocked, with the rule's words.
+    assert.equal(await block("ui", reader(persona("duncan", "agent"), linked)), LINKED_UI_BLOCK);
+    assert.match(
+        LINKED_UI_BLOCK,
+        /the ui tool is blocked: .*Put the decision in the asks of team_message\./,
+    );
+
+    // Every other tool goes, even in that session, and the built-in ask tool too (a planning session may use it).
+    for (const name of ["ask", "bash", "team_message", "mcp_call", "ui_x", "UI"]) {
+        assert.equal(
+            await block(name, reader(persona("duncan", "agent"), linked)),
+            undefined,
+            name,
+        );
+    }
+
+    // With no identity document, the agent whose home holds the folder is the identity, as in the section.
+    assert.equal(await block("ui", reader(undefined, linked, duncanHome)), LINKED_UI_BLOCK);
+    assert.equal(await block("ui", reader(undefined, linked, work)), undefined);
+
+    // A session Brian opened himself (no linkedFrom), or one the list does not have, may show him a card.
+    assert.equal(await block("ui", reader(persona("duncan", "agent"), own)), undefined);
+    assert.equal(await block("ui", reader(persona("duncan", "agent"), undefined)), undefined);
+    assert.equal(await block("ui", reader(persona("duncan", "agent"), null)), undefined);
+
+    // The supervisor, the Clerk and a private agent have no such rule; a session with no identity is not held either.
+    assert.equal(await block("ui", reader(persona("odrade", "supervisor"), linked)), undefined);
+    assert.equal(await block("ui", reader(persona("clerk", "clerk"), linked)), undefined);
+    assert.equal(await block("ui", reader(persona("chani", "agent"), linked)), undefined);
+    assert.equal(await block("ui", reader(undefined, linked)), undefined);
+
+    // A read that fails blocks nothing: the identity text still carries the rule.
+    const failed = {
+        snapshot: async () => {
+            throw new Error("the read failed");
+        },
+    };
+
+    assert.equal(
+        await linkedUiBlock("ui", failed, 7 as ConversationId, context, folder),
+        undefined,
+    );
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(duncanHome, { recursive: true, force: true });
 });
 
 test("a delegation gets a sibling worktree on a new branch, and its key reuses it", async () => {
