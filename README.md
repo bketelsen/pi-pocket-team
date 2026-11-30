@@ -34,7 +34,7 @@ of a server who works with a team of named agents. It is written for Brian Ketel
 
 Pi Pocket v0.21.0 or later (extension API 2), on Node.js 24, and a Pi Pocket checkout beside this repository
 (`../pi-pocket-live` by default when it is a checkout, else `../pi-pocket`) for the links and the tests. The events
-bridge needs v0.29.0 or later (`host.inbox`). CI tests upstream v0.29.0, the release the owner's server runs. On a Pi Pocket that has the run-end
+bridge needs v0.29.0 or later (`host.inbox`). CI tests upstream v0.31.2, the release the owner's server moves to, and v0.29.0. On a Pi Pocket that has the run-end
 switch (0.29.0 and later, and the fork's 0.28 `bk` tags), the desk turns off automatic run-end answers on supervisor
 sessions.
 
