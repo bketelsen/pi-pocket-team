@@ -866,13 +866,26 @@ async function sent(id: ConversationId): Promise<string[]> {
 
 /**
  * A conversation that stands in for a subagent of `id`: Pocket's registry names it `helper`, as `subagent` does when Pi
- * spawns one.
+ * spawns one. Its task comes as Pocket sends a subagent's task, for the person Pi works for (`p:<person>:…`), so Pi
+ * works for the owner in it: since Pi Pocket 0.31.0, a start stops the run of a session that works for nobody, and the
+ * fake run of `setWorking` has no task to stop.
  */
 async function spawnFakeSubagent(id: ConversationId): Promise<ConversationId> {
     const folder = join(root, `subagent-${id}`);
 
     mkdirSync(folder, { recursive: true });
     const child = await newSession(app, folder);
+    const task = await (await app.harness.conversation(child, context))!.submit(
+        {
+            type: "input",
+            content: "the helper's task",
+            whenBusy: "followUp",
+            requestId: `p:${owner(app).id}:subagent-task-${String(child)}`,
+        },
+        context,
+    );
+
+    await task.wait(context);
 
     await app.harness.commit(async (tx) => {
         const registry = await tx.doc(SubagentsDoc, id);

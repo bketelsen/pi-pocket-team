@@ -1666,16 +1666,32 @@ describe("the journal at the desk", () => {
         journalOn({ model: "test/fake" });
         const shared = globalThis as unknown as Record<symbol, unknown>;
         let calls = 0;
-        let release: (() => void) | undefined;
+        let cut = false;
+        const late = "A late answer that nobody stores.";
 
-        // The call hangs until the test lets it go: the restart comes first.
-        shared[JOURNAL_COMPLETE] = async () => {
+        assert.equal(checkSentences(late).ok, true, "the late answer would pass the check");
+
+        // The call hangs, as a slow model does. The stop of the server aborts the phase's signal, and then the call gives
+        // its answer: a valid one that comes back during the shutdown. The aborted phase cannot commit it, and the
+        // restarted phase gives the template. An answer that the test let go itself during the close would race the
+        // stop's abort of the phase, and since Pi Pocket 0.31.0 its commit wins that race: the signal orders them.
+        shared[JOURNAL_COMPLETE] = async (
+            _system: string,
+            _content: string,
+            signal?: AbortSignal,
+        ) => {
             calls += 1;
-            await new Promise<void>((resolve) => {
-                release = resolve;
-            });
 
-            return "A late answer that nobody stores.";
+            return new Promise<string>((resolve) => {
+                signal?.addEventListener(
+                    "abort",
+                    () => {
+                        cut = true;
+                        resolve(late);
+                    },
+                    { once: true },
+                );
+            });
         };
 
         try {
@@ -1685,16 +1701,14 @@ describe("the journal at the desk", () => {
             await say(app, source, "desk sync test");
             await until(() => calls === 1, "the call");
 
-            const closing = app.close();
-
-            release?.();
-            await closing;
+            await app.close();
             app = await openApp(model, dataDir, () => Date.now() + shift);
             await drained();
 
             const closed = (await deskState())?.threads[id]?.closed;
             const { note } = await noteOf(closed?.at ?? Date.now());
 
+            assert.equal(cut, true, "the stop cut the call off");
             assert.equal(calls, 1, "the call started once");
             assert.match(note, new RegExp(`<!-- pocket-journal:${id} -->`));
             assert.match(note, /finished “a call cut by a restart”/, "the template");

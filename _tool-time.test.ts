@@ -204,14 +204,31 @@ test("Team start briefs and team_message deliveries carry the clock, not tool re
 
     cpSync(join(import.meta.dirname, "team-web"), join(dropIns, "team-web"), { recursive: true });
     const incoming: string[] = [];
-    const results: string[] = [];
+    /**
+     * Each tool result the source's model got, by its call id, from every message of each request: a linked session's
+     * run-end report can come in after a result, in the same request, so the result is not always the last message
+     * (bketelsen/pi-pocket-team#297).
+     */
+    const seen = new Map<string, string>();
     let address = "";
+    const results = () => [...seen.values()];
     const model = scriptedModel((request) => {
         const { role, text } = lastText(request as never);
 
-        if (role === "toolResult") {
-            results.push(text);
+        for (const message of (
+            request as {
+                messages: readonly { role: string; toolCallId?: string; content: unknown }[];
+            }
+        ).messages) {
+            if (message.role === "toolResult") {
+                seen.set(
+                    String(message.toolCallId),
+                    lastText({ messages: [message] } as never).text,
+                );
+            }
+        }
 
+        if (role === "toolResult") {
             return fauxAssistantMessage([fauxText("Tool complete.")]);
         }
 
@@ -273,9 +290,9 @@ test("Team start briefs and team_message deliveries carry the clock, not tool re
             assert.equal(first.split("\n").filter((line) => CLOCK_LINE.test(line)).length, 1);
             assert.match(first, /# Worker\nDo the isolated test task\./);
             assert.match(first, /Task from the source session:\nRead this clock brief\./);
-            assert(results.some((text) => text.includes("Assigned to Worker")));
+            assert(results().some((text) => text.includes("Assigned to Worker")));
             assert(
-                results.every((text) => !text.includes("Current time")),
+                results().every((text) => !text.includes("Current time")),
                 "tool results carry no clock",
             );
 
@@ -290,9 +307,9 @@ test("Team start briefs and team_message deliveries carry the clock, not tool re
 
             assert.match(followUp, CLOCK_LINE);
             assert.equal(followUp.split("\n").filter((line) => CLOCK_LINE.test(line)).length, 1);
-            assert.equal(results.length, 2, "both Team tools returned");
+            assert.equal(results().length, 2, "both Team tools returned");
             assert(
-                results.every((text) => !text.includes("Current time")),
+                results().every((text) => !text.includes("Current time")),
                 "team_message results carry no clock",
             );
         } finally {
