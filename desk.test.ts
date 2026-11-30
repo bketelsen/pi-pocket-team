@@ -15624,6 +15624,8 @@ describe("Clerk bounded-context rotation", () => {
         const attempts: number[] = [];
         const unavailable = new Set<number>();
         const notices: string[] = [];
+        /** Who Pi works for in each session (`host.requesterOf`): nobody unless a test says so. */
+        const requesters = new Map<number, string>();
         let at = Date.parse("2026-10-31T12:00:00Z");
         let failStart = false;
         let failCheckpoint = false;
@@ -15661,8 +15663,9 @@ describe("Clerk bounded-context rotation", () => {
         const host = {
             subagentModels: () => ["faux/faux-2"],
             heldBack: () => undefined,
-            // A digest's take names the person Pi works for in the session (`deskMessageId`): here, nobody.
-            requesterOf: () => undefined,
+            // A digest's take names the person Pi works for in the session (`deskMessageId`).
+            requesterOf: (id: number) => requesters.get(Number(id)),
+            roleOf: (id: string) => (id === "brian" ? "owner" : undefined),
             notice: (_level: string, text: string) => notices.push(text),
             linkedSessions: {
                 archive: async (_source: number, request: { to: string }) => {
@@ -15783,6 +15786,7 @@ describe("Clerk bounded-context rotation", () => {
             attempts,
             unavailable,
             notices,
+            requesters,
             reload,
             setTime: (time: string) => {
                 at = Date.parse(time);
@@ -16022,6 +16026,30 @@ describe("Clerk bounded-context rotation", () => {
             assert.equal(f.made.length, 0);
             assert.equal(clerkOf(f.state, 5)?.digests, 1);
             assert.equal(clerkOf(f.state, 5)?.cycle, undefined);
+        } finally {
+            f.restore();
+        }
+    });
+
+    test("a Clerk digest names the owner that Pi works for in the Clerk's session, also with none in the supervisor's", async () => {
+        const f = fixture();
+
+        try {
+            // The recorded Clerk takes the digest with no rotation (as the legacy Clerk test above). No owner is
+            // stored, the supervisor's session works for nobody, and the Clerk's works for the owner.
+            clerkOf(f.state, 5)!.at = Date.parse("2026-10-31T12:00:00Z");
+            delete clerkOf(f.state, 5)!.digests;
+            delete clerkOf(f.state, 5)!.cycle;
+            delete f.state.owner;
+            f.requesters.set(77, "brian");
+            await f.take();
+            await f.deliver();
+
+            const keys = [...f.admitted.keys()];
+
+            assert.equal(keys.length, 1);
+            assert.match(keys[0] ?? "", /^77:p:brian:x\.desk\.digest:5:\d+:clerk$/);
+            assert.equal(f.state.owner, "brian");
         } finally {
             f.restore();
         }
@@ -24114,6 +24142,53 @@ describe("the desk in a Pi Pocket", () => {
             assert.equal(app.attribution.requesterOf(source), owner(app).id);
             assert.deepEqual(await app.linkedSessions.list(source), []);
             assert.equal((await deskState())?.owner, owner(app).id, "the owner is stored");
+        });
+
+        test("with the digest on, a page answer stores the owner for the digest's take, in the answer's commit", async () => {
+            writeFileSync(configPath, JSON.stringify({ digest: { minutes: 15 }, cap: 100 }));
+
+            try {
+                const source = await supervisor("digest-owner");
+                let askId = "";
+
+                await app.harness.commit(async (tx) => {
+                    const state = await tx.doc(DeskThreads);
+                    const opened = openThread(state, {
+                        key: "x.test.digest-owner",
+                        supervisor: Number(source),
+                        agents: ["duncan"],
+                        repo: "frostyard/test",
+                        title: "An answer that waits in the digest",
+                        at: Date.now(),
+                    });
+                    const asked = addAsk(state, {
+                        thread: opened.thread.id,
+                        text: "Merge it?",
+                        key: "x.test.digest-owner:1",
+                        by: "Odrade",
+                        supervisor: Number(source),
+                        at: Date.now(),
+                    });
+
+                    askId = "askId" in asked ? asked.askId : "";
+                    delete state.owner;
+                }, context);
+
+                // An acknowledgement waits in the box: no message now, so no message id names the owner. The take makes
+                // the digest's id later, when no session may work for the owner: the answer's commit stores him.
+                assert.equal((await call(`asks/${askId}/answer`, { words: "ok" })).status, 200);
+                assert.equal(
+                    (await deskState())?.digests?.[String(Number(source))]?.items.some((item) =>
+                        item.key.includes(askId),
+                    ),
+                    true,
+                    "the answer waits in the digest",
+                );
+                assert.equal((await deskState())?.owner, owner(app).id);
+            } finally {
+                await stopDigests();
+                writeFileSync(configPath, JSON.stringify({ digest: { minutes: 0 }, cap: 100 }));
+            }
         });
 
         test("with the digest on, a page answer is 1 item, and its kind sends it at once or not", async () => {
@@ -33805,6 +33880,8 @@ process.stdout.write(JSON.stringify({ data: { viewer: { login: "github-viewer" }
                         context,
                         params: {},
                         query: new URLSearchParams(),
+                        // Pocket's routes always carry the person: the desk stores the owner from it.
+                        user: owner(app),
                     }),
                 calls,
                 reads,

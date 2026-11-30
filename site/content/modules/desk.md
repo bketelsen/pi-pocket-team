@@ -132,7 +132,7 @@ The meter shows what Anthropic reports about the Claude subscription: the percen
 
 ## Whose work a desk message is
 
-Each message the desk sends to a session itself (a page answer, an OK, a plan item, a board notice, a digest to the supervisor or the Clerk) works for the owner: its request id is `p:<owner>:<desk key>`, as a shift's messages name the person who set the goal. Since Pi Pocket 0.31.0, a message with no person makes a session work for nobody until a person writes again: no `team_delegate`, `team_message` or `team` in that turn, no subagents, no approvals, and a restart stops its run. The desk stores the owner's id as `owner` on its document, from the first owner it sees (the person of a Desk page action, or the person Pi works for in the session), and makes each id in the commit that stores the message, so a replay after a restart sends it once.
+Each message the desk sends to a session itself (a page answer, an OK, a plan item, a board notice, a digest to the supervisor or the Clerk) works for the owner: its request id is `p:<owner>:<desk key>`, as a shift's messages name the person who set the goal. Since Pi Pocket 0.31.0, a message with no person makes a session work for nobody until a person writes again: no `team_delegate`, `team_message` or `team` in that turn, no subagents, no approvals, and a restart stops its run. The desk stores the owner's id as `owner` on its document, from the first owner it sees (the person of any Desk page view or action, or the person Pi works for in the session the message goes to, the Clerk's first for a Clerk digest), and makes each id in the commit that stores the message, so a replay after a restart sends it once.
 
 ## Run-end answers
 

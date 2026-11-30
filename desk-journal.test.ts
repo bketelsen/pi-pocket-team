@@ -1667,28 +1667,31 @@ describe("the journal at the desk", () => {
         const shared = globalThis as unknown as Record<symbol, unknown>;
         let calls = 0;
         let cut = false;
+        const late = "A late answer that nobody stores.";
 
-        // The call hangs, as a slow model does, and ends only when the phase's signal cuts it off: the stop of the server.
-        // An answer that the test let go during the close would race the stop's abort of the phase, and since Pi Pocket
-        // 0.31.0 its commit wins that race: the signal makes the cut certain.
+        assert.equal(checkSentences(late).ok, true, "the late answer would pass the check");
+
+        // The call hangs, as a slow model does. The stop of the server aborts the phase's signal, and then the call gives
+        // its answer: a valid one that comes back during the shutdown. The aborted phase cannot commit it, and the
+        // restarted phase gives the template. An answer that the test let go itself during the close would race the
+        // stop's abort of the phase, and since Pi Pocket 0.31.0 its commit wins that race: the signal orders them.
         shared[JOURNAL_COMPLETE] = async (
             _system: string,
             _content: string,
             signal?: AbortSignal,
         ) => {
             calls += 1;
-            await new Promise<void>((_resolve, reject) => {
+
+            return new Promise<string>((resolve) => {
                 signal?.addEventListener(
                     "abort",
                     () => {
                         cut = true;
-                        reject(new Error("cut off"));
+                        resolve(late);
                     },
                     { once: true },
                 );
             });
-
-            return "A late answer that nobody stores.";
         };
 
         try {

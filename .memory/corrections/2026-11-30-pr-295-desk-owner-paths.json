@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-30",
+  "scope": "desk message attribution and journal shutdown",
+  "correction": "A desk message must name the owner on every path that makes it: an owner route stores the owner in its own commit (also when the message waits in the digest, or is a plan item that a later commit sends), and a Clerk digest takes the person Pi works for in the Clerk's session before the supervisor's. A test of a model call cut by a stop must let the call answer after the abort, so it proves that an answer during shutdown is not stored.",
+  "evidence": "https://github.com/bketelsen/pi-pocket-team/pull/295; cross-review (openai/gpt-6.2-sol) at head 43beb89e0e5339557165e40f08970300e6aaa841: blocking finding 1 (a page answer that waits in the digest, and the plan routes, did not store the owner, so the take could send a message with no person), blocking finding 2 (the Clerk digest checked only the supervisor's requester), blocking finding 3 (the journal test's fake rejected on abort, so it no longer checked a late answer).",
+  "promoted_to": "desk.test.ts: with the digest on, a page answer stores the owner for the digest's take, in the answer's commit; a Clerk digest names the owner that Pi works for in the Clerk's session, also with none in the supervisor's; desk-journal.test.ts: a restart during the model call gives the template, and no second call (the call answers on the abort)"
+}

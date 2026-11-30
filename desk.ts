@@ -8600,7 +8600,9 @@ export function deskPerson(
     );
 
     if (found !== undefined) {
-        state.owner = found;
+        if (state.owner !== found) {
+            state.owner = found;
+        }
     } else if (state.owner !== undefined) {
         delete state.owner;
     }
@@ -25818,20 +25820,37 @@ export default function createDesk(host: Host, web: Web) {
      */
     const runner = sharedRunner(host.dataDir);
 
+    /** `host.roleOf` (Pi Pocket 0.27.0 and later), or nothing on an older one. */
+    const roleOf = (): ((id: string) => string | undefined) | undefined =>
+        typeof host.roleOf === "function" ? (id) => host.roleOf(id) : undefined;
+
     /**
-     * The request id of a desk message to session `to` (a supervisor, or its Clerk), made in the commit that stores the
-     * message: `p:<owner>:<key>` (`deskRequestId`). The person is the stored owner, else `by` (the person of an owner
-     * route), else the person Pi works for in `to` now, whichever is the owner first.
+     * The request id of a desk message, made in the commit that stores the message: `p:<owner>:<key>`
+     * (`deskRequestId`). The person is the stored owner, else `by` (the person of an owner route), else the person Pi
+     * works for now in 1 of `sessions` (the session it goes to first, then its supervisor), whichever is the owner first.
      */
-    const deskMessageId = (state: DeskState, to: number, key: string, by?: string): string =>
+    const deskMessageId = (
+        state: DeskState,
+        sessions: readonly number[],
+        key: string,
+        by?: string,
+    ): string =>
         deskRequestId(
             deskPerson(
                 state,
-                [by, host.requesterOf(to as ConversationId)],
-                typeof host.roleOf === "function" ? (id) => host.roleOf(id) : undefined,
+                [by, ...sessions.map((each) => host.requesterOf(each as ConversationId))],
+                roleOf(),
             ),
             key,
         );
+
+    /**
+     * Store the owner from an owner route's person, in the route's commit: a message that a later commit makes (a
+     * digest's take, a plan item) then names the owner even when no session works for him now.
+     */
+    const learnOwner = (state: DeskState, request: WebRequest): void => {
+        deskPerson(state, [request.user.id], roleOf());
+    };
 
     /** The desk's document, as a plan flow needs it: read, and 1 commit that takes the state. */
     type PlanAccess = {
@@ -25876,7 +25895,14 @@ export default function createDesk(host: Host, web: Web) {
     /** The desk's document from a page request. */
     const accessOfRequest = (request: WebRequest): PlanAccess => ({
         read: () => request.snapshot(DeskThreads, request.context),
-        commit: (change) => request.commit(async (tx) => change(await tx.doc(DeskThreads), tx)),
+        commit: (change) =>
+            request.commit(async (tx) => {
+                const state = await tx.doc(DeskThreads);
+
+                learnOwner(state, request);
+
+                return change(state, tx);
+            }),
     });
 
     /**
@@ -26073,7 +26099,7 @@ export default function createDesk(host: Host, web: Web) {
             {
                 supervisor,
                 text: item.line,
-                requestId: deskMessageId(state, supervisor, `x.desk.plan:${item.key}`),
+                requestId: deskMessageId(state, [supervisor], `x.desk.plan:${item.key}`),
             },
             {
                 ownership: { kind: "conversation" },
@@ -32663,7 +32689,11 @@ export default function createDesk(host: Host, web: Web) {
                         messages.push({
                             conversation: clerk.session,
                             text: withFooter(digestText(theirs, now)),
-                            requestId: deskMessageId(state, supervisor, `${base}:clerk`),
+                            requestId: deskMessageId(
+                                state,
+                                [clerk.session, supervisor],
+                                `${base}:clerk`,
+                            ),
                             ...(key === undefined ? {} : { rotation: { key, at: now.at } }),
                         });
                     }
@@ -32672,7 +32702,7 @@ export default function createDesk(host: Host, web: Web) {
                         messages.push({
                             conversation: supervisor,
                             text: withFooter(digestText(ours, now)),
-                            requestId: deskMessageId(state, supervisor, base),
+                            requestId: deskMessageId(state, [supervisor], base),
                         });
                     }
 
@@ -33797,7 +33827,10 @@ export default function createDesk(host: Host, web: Web) {
                         );
 
                         await request.commit(async (tx) => {
-                            await applySweep(tx, await tx.doc(DeskThreads), supervisor, facts);
+                            const state = await tx.doc(DeskThreads);
+
+                            learnOwner(state, request);
+                            await applySweep(tx, state, supervisor, facts);
                         });
 
                         return true;
@@ -33834,6 +33867,7 @@ export default function createDesk(host: Host, web: Web) {
             const state = await tx.doc(DeskThreads);
             const now = Date.now();
 
+            learnOwner(state, request);
             await change(state, now, tx);
 
             // An OK is for a full desk: a page action that frees a place lapses the OKs that wait.
@@ -33859,6 +33893,7 @@ export default function createDesk(host: Host, web: Web) {
 
             // Also the sweepers that no sweep started yet: every supervisor with open work gets one.
             await request.commit(async (tx) => {
+                learnOwner(await tx.doc(DeskThreads), request);
                 await startMissingSweepers(tx);
             });
 
@@ -34547,6 +34582,8 @@ export default function createDesk(host: Host, web: Web) {
             const now = Date.now();
             const view = await request.commit(async (tx) => {
                 const state = await tx.doc(DeskThreads);
+
+                learnOwner(state, request);
                 const words =
                     flatLine(String(request.body.words ?? "")) || "answered on the Desk page";
                 // A plan ask needs the generation the page read, and may carry Brian's why and his marks.
@@ -34617,7 +34654,7 @@ export default function createDesk(host: Host, web: Web) {
                                 text: line,
                                 requestId: deskMessageId(
                                     state,
-                                    supervisor,
+                                    [supervisor],
                                     answeredRequestId(result.id, result.gen),
                                     request.user.id,
                                 ),
@@ -34915,6 +34952,8 @@ export default function createDesk(host: Host, web: Web) {
             const { cap } = await deskConfig();
             const view = await request.commit(async (tx) => {
                 const state = await tx.doc(DeskThreads);
+
+                learnOwner(state, request);
                 const now = Date.now();
                 const before = capView(state, cap, now);
 
@@ -34969,7 +35008,7 @@ export default function createDesk(host: Host, web: Web) {
                             text,
                             requestId: deskMessageId(
                                 state,
-                                supervisor,
+                                [supervisor],
                                 `x.desk.grant:${String(now)}:${String(supervisor)}`,
                                 request.user.id,
                             ),
@@ -35039,7 +35078,12 @@ export default function createDesk(host: Host, web: Web) {
                 started = await team.startPlan({
                     supervisor: Number(request.conversation.id),
                     read: { snapshot: request.snapshot },
-                    commit: (change) => request.commit(change),
+                    commit: (change) =>
+                        request.commit(async (tx) => {
+                            learnOwner(await tx.doc(DeskThreads), request);
+
+                            return change(tx);
+                        }),
                     context: request.context,
                     start: (start, startKey) => request.linkedSessions.start(start, startKey),
                     key: `x.desk.plan-new:${key}`,
@@ -35091,6 +35135,8 @@ export default function createDesk(host: Host, web: Web) {
 
             await request.commit(async (tx) => {
                 const state = await tx.doc(DeskThreads);
+
+                learnOwner(state, request);
 
                 for (const thread of Object.values(state.threads)) {
                     if (
@@ -35880,7 +35926,7 @@ export default function createDesk(host: Host, web: Web) {
                 text: boardRules.boardNotifyText(row),
                 requestId: deskMessageId(
                     await tx.doc(DeskThreads),
-                    row.supervisor,
+                    [row.supervisor],
                     `x.desk.board-notify:${String(row.id)}:${String(row.attempts.length)}:${String(row.changedAt)}`,
                 ),
             },
@@ -36530,7 +36576,12 @@ export default function createDesk(host: Host, web: Web) {
                       accessOfRequest(request),
                       {
                           read: { snapshot: request.snapshot },
-                          commit: (change) => request.commit(change),
+                          commit: (change) =>
+                              request.commit(async (tx) => {
+                                  learnOwner(await tx.doc(DeskThreads), request);
+
+                                  return change(tx);
+                              }),
                           context: request.context,
                       },
                       supervisor,
