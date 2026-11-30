@@ -1711,25 +1711,20 @@ test("linkedUiBlock: a ui call is blocked only in a linked session of a team age
     // An agent whose profile cannot be read counts as not private, as in the section: it got the rule, and is held.
     assert.equal(await block("ui", reader(persona("ghost", "agent"), linked)), LINKED_UI_BLOCK);
 
-    // A first turn before Team writes the Identity document: the first message already carries the rule, so a session
-    // started by the supervisor or by an agent (team_work) is held. A private starter, a cleared identity, Brian's own
-    // starter (no identity) and a bad linkedFrom are not.
-    const odrade = persona("odrade", "supervisor");
-
-    assert.equal(await block("ui", reader(undefined, linked, work, odrade)), LINKED_UI_BLOCK);
-    assert.equal(
-        await block("ui", reader(undefined, linked, work, persona("duncan", "agent"))),
-        LINKED_UI_BLOCK,
-    );
-    assert.equal(
-        await block("ui", reader(undefined, linked, work, persona("chani", "agent"))),
+    // The known gap (bketelsen/pi-pocket-team#298): a linked session with no identity yet is not held, whoever started
+    // it. The starter's identity is no proof of the session's own: a Pocket helper of the supervisor, or a Clerk before
+    // its write, got no rule.
+    for (const starter of [
+        persona("odrade", "supervisor"),
+        persona("duncan", "agent"),
+        persona("chani", "agent"),
         undefined,
-    );
-    assert.equal(await block("ui", reader("cleared", linked, work, odrade)), undefined);
-    assert.equal(await block("ui", reader(undefined, linked, work, undefined)), undefined);
-    assert.equal(await block("ui", reader(undefined, own, work, odrade)), undefined);
+    ]) {
+        assert.equal(await block("ui", reader(undefined, linked, work, starter)), undefined);
+    }
+
     assert.equal(
-        await block("ui", reader(undefined, { id: 7, linkedFrom: { id: "x" } }, work, odrade)),
+        await block("ui", reader("cleared", linked, work, persona("odrade", "supervisor"))),
         undefined,
     );
 

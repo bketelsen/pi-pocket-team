@@ -1,7 +1,8 @@
 // The rule on the `ui` tool (Pi Pocket 0.31 Surfaces) in Pi Pocket: a linked task of a team agent must not show a card,
 // because the call waits in a session nobody watches and the desk does not see it. Team's hook blocks the call, also from
-// a codemode script; a session Brian opens himself is not held. On a release with no `ui` tool, a fake drop-in gives the
-// tool its name. Pi Pocket's helpers isolate all credentials, sessions, and model calls.
+// a codemode script. A session Brian opens himself, and a linked session with no identity, are not held. On a release
+// with no `ui` tool, a fake drop-in gives the tool its name. Pi Pocket's helpers isolate all credentials, sessions, and
+// model calls.
 import {
     type App,
     cleanUp,
@@ -159,7 +160,7 @@ before(async () => {
     app = await openApp(model);
     offerUi(app);
     await app.setExtensionEnabled(owner(app), "team.ts", true);
-    // Pocket's own linked-session tool: a start with no Identity write, as in the first turn of every Team start.
+    // Pocket's own linked-session tool: a linked start with no Identity document.
     await app.setExtensionEnabled(owner(app), "agent-teams.ts", true);
     await app.setExtensionEnabled(owner(app), builtInUi ? "surfaces.ts" : "fake-ui.ts", true);
     server = createServer(
@@ -255,10 +256,11 @@ test("a codemode script's ui call in a linked task is blocked too", async () => 
     }
 });
 
-test("a linked task's first turn, before Team writes its identity, cannot call the ui tool", async () => {
-    // Team's starts admit the first message (with the identity text and the rule) before they write the Identity
-    // document. A session that the supervisor starts with Pocket's own `team` tool never gets that document: its every
-    // turn is that window, so the order is fixed here, not left to a race.
+test("a Pocket helper that the supervisor starts, with no identity, is not held", async () => {
+    // Pocket's own `team` tool starts a linked session with no Identity document and no rule in its message. The hook
+    // holds only a session whose own identity is a team agent: the starter's identity is no proof of the session's.
+    // This is also the state of a Team start's first turn, before Team writes the identity: the known gap of
+    // bketelsen/pi-pocket-team#298, where the rule in the first message is the only guard.
     const before = new Set(app.sessions().map((each) => Number(each.id)));
 
     await say(app, source, "LINK-UI");
@@ -273,12 +275,14 @@ test("a linked task's first turn, before Team writes its identity, cannot call t
     assert.equal(
         await app.harness.snapshot(Identity, child, context),
         undefined,
-        "no identity document: the window before Team's write",
+        "no identity document",
     );
-    assert.equal(await blocks(child), 1);
+    assert.equal(await blocks(child), 0);
 
-    if (!builtInUi) {
-        assert.equal(fakeCalls(child), 0, "the tool did not run");
+    if (builtInUi) {
+        assert.match(await said(child), /Surface s\d+ shown/, "the tool ran");
+    } else {
+        assert.equal(fakeCalls(child), 1, "the tool ran");
     }
 });
 

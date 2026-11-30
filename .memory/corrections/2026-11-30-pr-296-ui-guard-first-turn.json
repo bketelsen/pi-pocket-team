@@ -1,7 +1,7 @@
 {
   "date": "2026-11-30",
   "scope": "team linked-task tool guards",
-  "correction": "A guard that decides by a linked session's Identity document must also hold the first turn: Team's starts admit the first message, with the identity text and its rules, before they write that document. With no identity yet (no document, not cleared), the guard reads the identity of the session that started it (linkedFrom).",
-  "evidence": "https://github.com/bketelsen/pi-pocket-team/pull/296; cross-review (openai/gpt-6.2-sol) at head c549996b7de308d3499e1e6b567b8dbe721cdebc: blocking finding 1 (a ui call in the first turn of a linked task, before the Identity write, passed the guard although its first message carried the rule).",
-  "promoted_to": "team-ui.test.ts: a linked task's first turn, before Team writes its identity, cannot call the ui tool; team.test.ts: linkedUiBlock holds a linked session with no identity yet when its starter is a team member that is not private"
+  "correction": "A guard that decides by a linked session's Identity document cannot see the first turn: Team's starts admit the first message before they write that document, and Pocket gives a start no trusted place for the identity. Name that gap in the docs, and never infer the session's identity from the session that started it: that misses some starts and holds sessions that got no rule.",
+  "evidence": "https://github.com/bketelsen/pi-pocket-team/pull/296; cross-review (openai/gpt-6.2-sol) at head c549996b7de308d3499e1e6b567b8dbe721cdebc, blocking finding 1 (a ui call in the first turn passed the guard); re-review at head 854ff9f63de3689e7adcc5cbea21476734c8036c, blocking finding 1 (the starter-identity fallback missed a Team-panel start and held a Pocket helper and a Clerk); the gap is tracked in https://github.com/bketelsen/pi-pocket-team/issues/298.",
+  "promoted_to": "team-ui.test.ts: a Pocket helper that the supervisor starts, with no identity, is not held; team.test.ts: linkedUiBlock holds no linked session with no identity, whoever started it; docs/modules/team.md names the gap"
 }
