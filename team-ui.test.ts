@@ -5,6 +5,7 @@
 import {
     type App,
     cleanUp,
+    context,
     lastText,
     loadTools,
     modelTexts,
@@ -24,7 +25,7 @@ import { after, before, test } from "node:test";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createHandler } from "./_pocket/src/server/http.ts";
-import { LINKED_UI_BLOCK } from "./team.ts";
+import { Identity, LINKED_UI_BLOCK } from "./team.ts";
 
 /** Pi Pocket 0.31 and later has its own `ui` tool: the test then uses it, and needs no fake. */
 const builtInUi = existsSync(
@@ -96,6 +97,14 @@ const model = scriptedModel((ctx) => {
         return fauxAssistantMessage([fauxText("done")]);
     }
 
+    // The supervisor starts a linked session with Pocket's own `team` tool: Team writes no Identity document for it.
+    if (text.includes("LINK-UI") && !text.includes("<linked-session-message>")) {
+        return fauxAssistantMessage(
+            [fauxToolCall("team", { action: "start", title: "Helper", message: "CALL-UI" })],
+            { stopReason: "toolUse" },
+        );
+    }
+
     if (text.includes("SCRIPT-UI")) {
         return fauxAssistantMessage(
             [
@@ -150,6 +159,8 @@ before(async () => {
     app = await openApp(model);
     offerUi(app);
     await app.setExtensionEnabled(owner(app), "team.ts", true);
+    // Pocket's own linked-session tool: a start with no Identity write, as in the first turn of every Team start.
+    await app.setExtensionEnabled(owner(app), "agent-teams.ts", true);
     await app.setExtensionEnabled(owner(app), builtInUi ? "surfaces.ts" : "fake-ui.ts", true);
     server = createServer(
         createHandler({ app, listen: { host: "127.0.0.1", port: 0 }, restart: () => {} }),
@@ -237,6 +248,33 @@ test("a team agent's linked task cannot call the ui tool, and is told to use the
 test("a codemode script's ui call in a linked task is blocked too", async () => {
     const child = await linkedTask("SCRIPT-UI", "linked-ui-0002");
 
+    assert.equal(await blocks(child), 1);
+
+    if (!builtInUi) {
+        assert.equal(fakeCalls(child), 0, "the tool did not run");
+    }
+});
+
+test("a linked task's first turn, before Team writes its identity, cannot call the ui tool", async () => {
+    // Team's starts admit the first message (with the identity text and the rule) before they write the Identity
+    // document. A session that the supervisor starts with Pocket's own `team` tool never gets that document: its every
+    // turn is that window, so the order is fixed here, not left to a race.
+    const before = new Set(app.sessions().map((each) => Number(each.id)));
+
+    await say(app, source, "LINK-UI");
+    const child = app
+        .sessions()
+        .find((each) => !before.has(Number(each.id)) && each.linkedFrom?.id === Number(source))
+        ?.id as ConversationId | undefined;
+
+    assert(child !== undefined, "a linked session of the supervisor's session");
+    await until(() => settled(child), "the linked session settled", 20_000);
+    await offered(child);
+    assert.equal(
+        await app.harness.snapshot(Identity, child, context),
+        undefined,
+        "no identity document: the window before Team's write",
+    );
     assert.equal(await blocks(child), 1);
 
     if (!builtInUi) {

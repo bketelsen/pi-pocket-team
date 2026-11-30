@@ -1639,18 +1639,38 @@ test("linkedUiBlock: a ui call is blocked only in a linked session of a team age
         instructions: `# ${id}`,
         repositories: {},
     });
-    /** A reader for session 7: its identity, Pocket's session list with its record, and its folder. */
-    const reader = (identity: object | undefined, record: unknown, cwd?: string) => ({
-        snapshot: async ({ definition: doc }: { definition: { kind: string } }) =>
-            doc.kind === "x.team.identity"
-                ? identity === undefined
+    /**
+     * A reader for session 7: its identity ("cleared" for an explicit clear), Pocket's session list with its record, and
+     * its folder; and the identity of session 3, the session that started it.
+     */
+    const reader = (
+        identity: object | "cleared" | undefined,
+        record: unknown,
+        cwd?: string,
+        starter?: object,
+    ) => ({
+        snapshot: async (
+            { definition: doc }: { definition: { kind: string } },
+            ...rest: unknown[]
+        ) => {
+            const id = Number(rest[0]);
+
+            if (doc.kind === "x.team.identity") {
+                const value = id === 3 ? starter : identity;
+
+                return value === undefined
                     ? undefined
-                    : { persona: identity }
-                : doc.kind === "pi.agent"
-                  ? cwd === undefined
-                      ? undefined
-                      : { cwd }
-                  : { items: record === undefined ? {} : { "7": record } },
+                    : value === "cleared"
+                      ? { cleared: true }
+                      : { persona: value };
+            }
+
+            if (doc.kind === "pi.agent") {
+                return id === 7 && cwd !== undefined ? { cwd } : undefined;
+            }
+
+            return { items: record === undefined ? {} : { "7": record } };
+        },
     });
     const linked = { id: 7, linkedFrom: { id: 3 } };
     const own = { id: 7 };
@@ -1688,7 +1708,32 @@ test("linkedUiBlock: a ui call is blocked only in a linked session of a team age
     assert.equal(await block("ui", reader(persona("chani", "agent"), linked)), undefined);
     assert.equal(await block("ui", reader(undefined, linked)), undefined);
 
-    // A read that fails blocks nothing: the identity text still carries the rule.
+    // An agent whose profile cannot be read counts as not private, as in the section: it got the rule, and is held.
+    assert.equal(await block("ui", reader(persona("ghost", "agent"), linked)), LINKED_UI_BLOCK);
+
+    // A first turn before Team writes the Identity document: the first message already carries the rule, so a session
+    // started by the supervisor or by an agent (team_work) is held. A private starter, a cleared identity, Brian's own
+    // starter (no identity) and a bad linkedFrom are not.
+    const odrade = persona("odrade", "supervisor");
+
+    assert.equal(await block("ui", reader(undefined, linked, work, odrade)), LINKED_UI_BLOCK);
+    assert.equal(
+        await block("ui", reader(undefined, linked, work, persona("duncan", "agent"))),
+        LINKED_UI_BLOCK,
+    );
+    assert.equal(
+        await block("ui", reader(undefined, linked, work, persona("chani", "agent"))),
+        undefined,
+    );
+    assert.equal(await block("ui", reader("cleared", linked, work, odrade)), undefined);
+    assert.equal(await block("ui", reader(undefined, linked, work, undefined)), undefined);
+    assert.equal(await block("ui", reader(undefined, own, work, odrade)), undefined);
+    assert.equal(
+        await block("ui", reader(undefined, { id: 7, linkedFrom: { id: "x" } }, work, odrade)),
+        undefined,
+    );
+
+    // A document read that fails blocks nothing: the identity text still carries the rule.
     const failed = {
         snapshot: async () => {
             throw new Error("the read failed");

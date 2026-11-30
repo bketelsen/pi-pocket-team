@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-30",
+  "scope": "team linked-task tool guards",
+  "correction": "A guard that decides by a linked session's Identity document must also hold the first turn: Team's starts admit the first message, with the identity text and its rules, before they write that document. With no identity yet (no document, not cleared), the guard reads the identity of the session that started it (linkedFrom).",
+  "evidence": "https://github.com/bketelsen/pi-pocket-team/pull/296; cross-review (openai/gpt-6.2-sol) at head c549996b7de308d3499e1e6b567b8dbe721cdebc: blocking finding 1 (a ui call in the first turn of a linked task, before the Identity write, passed the guard although its first message carried the rule).",
+  "promoted_to": "team-ui.test.ts: a linked task's first turn, before Team writes its identity, cannot call the ui tool; team.test.ts: linkedUiBlock holds a linked session with no identity yet when its starter is a team member that is not private"
+}

@@ -2098,11 +2098,18 @@ export const LINKED_UI_BLOCK =
 
 /**
  * The block for 1 tool call by the rule on the `ui` tool, or undefined when the call may go. Only `ui` is held, and only
- * in a linked session (`linkedFrom` in Pocket's session list) whose identity (`resolveIdentity`, as the section reads
- * it) is a team agent: not the supervisor, not the Clerk, not a private agent. Those 3 have no such rule, and a session
- * Brian opens himself (no `linkedFrom`) may show him a card. The planning session is linked and keeps the block: its
- * exception covers the built-in `ask` tool only. A read that fails blocks nothing, as for the private guard: the
- * identity text still carries the rule.
+ * in a linked session (`linkedFrom` in Pocket's session list):
+ *
+ * - whose identity (`resolveIdentity`, as the section reads it) is a team agent: not the supervisor, not the Clerk, not
+ *   a private agent. Those 3 have no such rule. The planning session is linked and keeps the block: its exception covers
+ *   the built-in `ask` tool only.
+ * - or that has no identity yet (no document, not cleared), when the session that started it is a team member that is
+ *   not private. Team's starts admit the first message, which already carries the identity text and the rule, before
+ *   they write the Identity document; a `ui` call in that first turn is held too.
+ *
+ * A session Brian opens himself (no `linkedFrom`) may show him a card. A document read that fails blocks nothing, as for
+ * the private guard: the identity text still carries the rule. A profile that cannot be read counts as not private, as
+ * in the section (`isPrivateAgent`), so the block follows the text that the session got.
  */
 export async function linkedUiBlock(
     name: string,
@@ -2116,20 +2123,43 @@ export async function linkedUiBlock(
     }
 
     try {
+        const item = (await read.snapshot(PocketSessions, context))?.items[String(conversationId)];
+        const linkedFrom = fieldOf(item, "linkedFrom");
+
+        if (linkedFrom === undefined) {
+            return undefined;
+        }
+
         // The same identity as the section's: the document's choice, else the agent whose home holds the folder.
         const persona = (await resolveIdentity(read, conversationId, context, directory)).persona;
 
-        if (persona === undefined || persona.role === "supervisor" || persona.role === "clerk") {
+        if (persona !== undefined) {
+            if (persona.role === "supervisor" || persona.role === "clerk") {
+                return undefined;
+            }
+
+            return (await isPrivateAgent(directory, persona.id)) ? undefined : LINKED_UI_BLOCK;
+        }
+
+        // No identity yet: a start whose Identity write has not landed. A cleared identity is Brian's choice: not held.
+        if ((await read.snapshot(Identity, conversationId, context))?.cleared === true) {
             return undefined;
         }
 
-        const item = (await read.snapshot(PocketSessions, context))?.items[String(conversationId)];
+        const from = fieldOf(linkedFrom, "id");
 
-        if (fieldOf(item, "linkedFrom") === undefined) {
+        if (!positiveId(from)) {
             return undefined;
         }
 
-        return (await isPrivateAgent(directory, persona.id)) ? undefined : LINKED_UI_BLOCK;
+        const starter = (await resolveIdentity(read, from as ConversationId, context, directory))
+            .persona;
+
+        if (starter === undefined) {
+            return undefined;
+        }
+
+        return (await isPrivateAgent(directory, starter.id)) ? undefined : LINKED_UI_BLOCK;
     } catch {
         return undefined;
     }

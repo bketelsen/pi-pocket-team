@@ -1200,7 +1200,7 @@ describe("workers", () => {
         assert.match(sectionRequest, /give execution to subagents on `faux\/faux-2`/);
         assert.match(
             sectionRequest,
-            /Never call the built-in `ask` tool or the `ui` tool in a round: their cards wait for a person/,
+            /Never call the built-in `ask` tool or the `ui` tool in a round: their cards can wait for a person/,
         );
         assert.match(statusCard(goal, Date.now()), /Worker: faux\/faux-2/);
 
