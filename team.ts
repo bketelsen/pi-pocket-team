@@ -391,7 +391,6 @@ const ciWaitDefaults: CiWaitDependencies = {
 /** A canonical PR address identifies the base repository, not a contributor's head repository. */
 function ciPrAddress(value: string): {
     repo: string;
-    host: string;
     repoPath: string;
     number: string;
     url: string;
@@ -417,9 +416,12 @@ function ciPrAddress(value: string): {
         throw new Error("Use a PR number, owner/name#12, or an HTTPS pull request URL.");
     }
 
+    if (url.host !== "github.com") {
+        throw new Error(`Only github.com pull request URLs are supported; ${url.host} is not.`);
+    }
+
     return {
         repo: `${url.host}/${match[1]}/${match[2]}`,
-        host: url.host,
         repoPath: `${match[1]}/${match[2]}`,
         number: match[3]!,
         url: `${url.origin}/${match[1]}/${match[2]}/pull/${match[3]}`,
@@ -532,6 +534,7 @@ function ciWorkflowsPending(value: unknown): boolean {
 
 type CiCheck = { name: string; bucket: string; link: string };
 const ciLine = (text: string, max = 200): string => text.replace(/\s+/g, " ").trim().slice(0, max);
+const ciChangePause = 30_000;
 
 /**
  * Wait in this call. Effective branch rules name checks that gh pr checks can omit before an aggregator exists.
@@ -539,6 +542,7 @@ const ciLine = (text: string, max = 200): string => text.replace(/\s+/g, " ").tr
  * unknown buckets never pass. The deadline covers resolution, polling and logs; a new head discards the observation,
  * without extending that deadline. NO CHECKS needs 5 minutes of empty checks with no active head workflow. Polling backs off
  * 30s, 60s, then 90s thereafter to protect the shared GitHub budget. Dependencies inject time and cancellation.
+ * After the first head or base change, each further change without a regular poll waits up to 30s before another read.
  */
 export async function waitForCi(
     cwd: string,
@@ -641,7 +645,6 @@ export async function waitForCi(
                 `repos/${address.repoPath}/rules/branches/${encodeURIComponent(base)}`,
                 "--paginate",
                 "--slurp",
-                ...(address.host === "github.com" ? [] : ["--hostname", address.host]),
             ]);
 
             if (rules.code !== 0) {
@@ -715,6 +718,17 @@ export async function waitForCi(
 
         let noChecksSince: number | undefined;
         let pause = 30_000;
+        let changes = 0;
+
+        const changed = async () => {
+            noChecksSince = undefined;
+            changes += 1;
+
+            if (changes >= 2) {
+                await wait(Math.min(ciChangePause, Math.max(0, deadline - now())), signal);
+                signal?.throwIfAborted();
+            }
+        };
 
         while (now() < deadline) {
             let all = false;
@@ -788,7 +802,7 @@ export async function waitForCi(
 
             // Read after the check observation, including failures: an old head's result is never this head's result.
             if (!(await confirm())) {
-                noChecksSince = undefined;
+                await changed();
                 continue;
             }
 
@@ -801,7 +815,7 @@ export async function waitForCi(
 
                     if (observedAt - noChecksSince >= 5 * 60_000) {
                         if (!(await confirm())) {
-                            noChecksSince = undefined;
+                            await changed();
                             continue;
                         }
 
@@ -890,7 +904,7 @@ export async function waitForCi(
                 if (present && !(await workflowsPending())) {
                     // Rules and workflow reads can take time. Recheck the head and base after both gates.
                     if (!(await confirm())) {
-                        noChecksSince = undefined;
+                        await changed();
                         continue;
                     }
 
@@ -898,6 +912,7 @@ export async function waitForCi(
                 }
             }
 
+            changes = 0;
             await wait(Math.min(pause, Math.max(0, deadline - now())), signal);
             signal?.throwIfAborted();
             pause = Math.min(pause * 2, 90_000);
@@ -6124,7 +6139,6 @@ export default function createTeam(host: Host, web: Web) {
         { annotations: { readOnlyHint: true } },
     );
 
-    // Tool context has no abort signal. Disposal owns every active call in this module instance.
     const ciCalls = new Set<AbortController>();
 
     web.onDispose(() => {
@@ -6157,7 +6171,15 @@ export default function createTeam(host: Host, web: Web) {
             }),
             replay: "safe",
             execute: async (args, api, context) => {
+                // The call's context.abortSignal (session stop) and module disposal both abort this controller.
                 const controller = new AbortController();
+                const stop = () => controller.abort(context.abortSignal?.reason);
+
+                context.abortSignal?.addEventListener("abort", stop, { once: true });
+
+                if (context.abortSignal?.aborted === true) {
+                    stop();
+                }
 
                 ciCalls.add(controller);
 
@@ -6173,6 +6195,7 @@ export default function createTeam(host: Host, web: Web) {
                               }),
                     );
                 } finally {
+                    context.abortSignal?.removeEventListener("abort", stop);
                     ciCalls.delete(controller);
                 }
             },

@@ -14,14 +14,25 @@ import {
     work,
 } from "./_pocket/test/helpers.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type SpawnOptionsWithStdioTuple } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { withAbortSignal } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createHandler } from "./_pocket/src/server/http.ts";
 import type { Host } from "./_pocket.d.ts";
@@ -417,6 +428,217 @@ test("CI wait: abort kills and ends an active gh child without timers or network
     assert.equal(starts, 1);
 });
 
+async function withCiTempDir(prefix: string, fn: (dir: string) => Promise<void>): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+
+    try {
+        await fn(dir);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+/** An undefined source leaves PATH empty of executables. No test can reach the real gh. */
+async function withStubGh(
+    source: string | ((dir: string) => string) | undefined,
+    fn: (dir: string) => Promise<void>,
+): Promise<void> {
+    await withCiTempDir("team-ci-gh-", async (dir) => {
+        const path = process.env.PATH;
+
+        try {
+            if (source !== undefined) {
+                const script = join(dir, "gh.mjs");
+
+                writeFileSync(script, typeof source === "function" ? source(dir) : source);
+                writeFileSync(
+                    join(dir, "gh"),
+                    `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+                    {
+                        mode: 0o755,
+                    },
+                );
+            }
+
+            process.env.PATH = dir;
+            await fn(dir);
+        } finally {
+            if (path === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = path;
+            }
+        }
+    });
+}
+
+test("runCiGh preserves argument boundaries and uses the supplied cwd without a shell", async () => {
+    const argv = ["pr", "a b", "$(echo injected)", "; echo x", "*", "", "--flag=1 2", "'q'"];
+
+    await withStubGh(
+        `console.log(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));`,
+        async () => {
+            await withCiTempDir("team-ci-cwd-", async (cwd) => {
+                const result = await teamModule.runCiGh(argv, { cwd, timeoutMs: 30_000 });
+
+                assert.equal(result.code, 0);
+                assert.equal(result.truncated, false);
+                assert.deepEqual(JSON.parse(result.stdout), { argv, cwd: realpathSync(cwd) });
+            });
+        },
+    );
+});
+
+test("runCiGh disables prompts, paging and color without discarding other environment values", async () => {
+    const keys = ["GH_PROMPT_DISABLED", "GH_PAGER", "NO_COLOR", "TEAM_CI_STUB_KEPT"];
+    const previous = keys.map((key) => [key, process.env[key]] as const);
+
+    try {
+        process.env.GH_PAGER = "less";
+        delete process.env.NO_COLOR;
+        delete process.env.GH_PROMPT_DISABLED;
+        process.env.TEAM_CI_STUB_KEPT = "kept";
+
+        await withStubGh(
+            `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(keys)}.map(key => [key, process.env[key]]))));`,
+            async (cwd) => {
+                const result = await teamModule.runCiGh([], { cwd, timeoutMs: 30_000 });
+
+                assert.equal(result.code, 0);
+                assert.deepEqual(JSON.parse(result.stdout), {
+                    GH_PROMPT_DISABLED: "1",
+                    GH_PAGER: "cat",
+                    NO_COLOR: "1",
+                    TEAM_CI_STUB_KEPT: "kept",
+                });
+            },
+        );
+    } finally {
+        for (const [key, value] of previous) {
+            if (value === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = value;
+            }
+        }
+    }
+});
+
+test("runCiGh caps JSON output and marks only overflow as truncated", async () => {
+    await withStubGh(
+        `for (let left = Number(process.argv[2]); left > 0; left -= 65_536) {
+            process.stdout.write("x".repeat(Math.min(left, 65_536)));
+        }`,
+        async (cwd) => {
+            for (const size of [256_000, 256_001, 0]) {
+                const result = await teamModule.runCiGh([String(size)], { cwd, timeoutMs: 30_000 });
+
+                assert.equal(result.code, 0);
+                assert.equal(result.stdout, "x".repeat(Math.min(size, 256_000)));
+                assert.equal(result.truncated, size > 256_000);
+            }
+        },
+    );
+});
+
+test("runCiGh retains the last 3000 log characters without marking truncation", async () => {
+    await withStubGh(
+        `process.stdout.write("HEAD" + "x".repeat(Number(process.argv[2])) + "END");`,
+        async (cwd) => {
+            for (const [size, expected] of [
+                [5000, "x".repeat(2997) + "END"],
+                [2993, "HEAD" + "x".repeat(2993) + "END"],
+                [2994, "EAD" + "x".repeat(2994) + "END"],
+            ] as const) {
+                const result = await teamModule.runCiGh([String(size)], {
+                    cwd,
+                    timeoutMs: 30_000,
+                    tail: true,
+                });
+
+                assert.equal(result.code, 0);
+                assert.equal(result.stdout, expected);
+                assert.equal(result.truncated, false);
+            }
+        },
+    );
+});
+
+test("runCiGh retains the stderr tail and the child exit code", async () => {
+    await withStubGh(
+        `process.stderr.write("S" + "e".repeat(3998) + "Z"); process.exitCode = 3;`,
+        async (cwd) => {
+            const result = await teamModule.runCiGh([], { cwd, timeoutMs: 30_000 });
+
+            assert.equal(result.code, 3);
+            assert.equal(result.stderr, "e".repeat(2999) + "Z");
+        },
+    );
+});
+
+test("runCiGh terminates a running child when the injected timeout fires", async () => {
+    await withStubGh(
+        `process.stdout.write("started\\n"); setInterval(() => {}, 1 << 30);`,
+        async (cwd) => {
+            let expire: (() => void) | undefined;
+            let timerMs: number | undefined;
+            let cancellations = 0;
+            let killedByTimer = false;
+
+            const wrapper = (
+                command: string,
+                args: readonly string[],
+                options: SpawnOptionsWithStdioTuple<"ignore", "pipe", "pipe">,
+            ) => {
+                const child = spawn(command, args, options);
+
+                child.stdout.once("data", () => {
+                    expire?.();
+                    killedByTimer = child.killed;
+
+                    if (!killedByTimer) {
+                        // A regression must fail the assertion, not leave a child running.
+                        child.kill("SIGKILL");
+                    }
+                });
+
+                return child;
+            };
+
+            const result = await teamModule.runCiGh(
+                [],
+                { cwd, timeoutMs: 1234 },
+                {
+                    spawn: wrapper as typeof spawn,
+                    timer(callback, ms) {
+                        timerMs = ms;
+                        expire = callback;
+
+                        return () => {
+                            cancellations++;
+                        };
+                    },
+                },
+            );
+
+            assert.equal(killedByTimer, true);
+            assert.equal(result.code, null);
+            assert.equal(result.stderr, "gh command timed out");
+            assert.equal(result.stdout, "started\n");
+            assert.equal(timerMs, 1234);
+            assert.equal(cancellations, 1);
+        },
+    );
+});
+
+test("runCiGh rejects with ENOENT when gh is absent from PATH", async () => {
+    await withStubGh(undefined, async (cwd) => {
+        await assert.rejects(teamModule.runCiGh([], { cwd, timeoutMs: 30_000 }), {
+            code: "ENOENT",
+        });
+    });
+});
+
 test("CI wait: a cancelled check fails at once, even when another check is pending", async () => {
     const fixture = ciFixture([
         { args: ciView, result: ciPr() },
@@ -799,59 +1021,27 @@ test("CI wait: 1000 completed workflow rows are ERROR because a full cap may hid
     }
 });
 
-test("CI wait: effective rule reads paginate and preserve the encoded base and host", async () => {
+test("CI wait: effective rule reads paginate and preserve base encoding", async () => {
     const base = "release/1.0";
+    const fixture = ciFixture([
+        { args: ciView, result: ciPr("head-a", base) },
+        { args: ciChecks, result: ciJson([ciCheck("pass")]) },
+        { args: ciConfirm, result: ciHead("head-a", base) },
+        {
+            args: [
+                "api",
+                "repos/example/repo/rules/branches/release%2F1.0",
+                "--paginate",
+                "--slurp",
+            ],
+            result: ciRuleNames("Test"),
+        },
+        { args: ciRuns(), result: ciJson([]) },
+        { args: ciConfirm, result: ciHead("head-a", base) },
+    ]);
 
-    for (const host of ["github.com", "github.example.com"]) {
-        const repo = `${host}/example/repo`;
-        const where = ["12", "--repo", repo];
-        const confirm = ["pr", "view", ...where, "--json", "headRefOid,baseRefName"];
-        const fixture = ciFixture([
-            {
-                args: ciView,
-                result: ciJson({
-                    number: 12,
-                    url: `https://${repo}/pull/12`,
-                    headRefOid: "head-a",
-                    baseRefName: base,
-                }),
-            },
-            {
-                args: ["pr", "checks", ...where, "--required", "--json", "name,bucket,link"],
-                result: ciJson([ciCheck("pass")]),
-            },
-            { args: confirm, result: ciHead("head-a", base) },
-            {
-                args: [
-                    "api",
-                    "repos/example/repo/rules/branches/release%2F1.0",
-                    "--paginate",
-                    "--slurp",
-                    ...(host === "github.com" ? [] : ["--hostname", host]),
-                ],
-                result: ciRuleNames("Test"),
-            },
-            {
-                args: [
-                    "run",
-                    "list",
-                    "--repo",
-                    repo,
-                    "--commit",
-                    "head-a",
-                    "--limit",
-                    "1000",
-                    "--json",
-                    "status,conclusion",
-                ],
-                result: ciJson([]),
-            },
-            { args: confirm, result: ciHead("head-a", base) },
-        ]);
-
-        assert.match(await waitForCi("/session/current-folder", {}, fixture.deps), /^PASS:/);
-        fixture.done();
-    }
+    assert.match(await waitForCi("/session/current-folder", {}, fixture.deps), /^PASS:/);
+    fixture.done();
 });
 
 test("CI wait: a head change after rule and workflow gates cannot return a stale PASS", async () => {
@@ -896,11 +1086,148 @@ test("CI wait: a new head discards green and failed observations and starts chec
     }
 });
 
+test("CI wait: repeated head changes wait 30 seconds before reading again", async () => {
+    const passing = ciJson([ciCheck("pass")]);
+    const fixture = ciFixture([
+        { args: ciView, result: ciPr() },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-b") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-c") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-d") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-d") },
+        ...ciPassGates("head-d"),
+    ]);
+
+    assert.match(
+        await waitForCi("/session/current-folder", {}, fixture.deps),
+        /^PASS:.*\(head-d\)/,
+    );
+    assert.deepEqual(fixture.waits, [30_000, 30_000]);
+    fixture.done();
+});
+
+test("CI wait: regular polling resets the change counter without changing backoff", async () => {
+    const pending = ciJson([ciCheck("pending")], 8);
+
+    for (const changedBeforePoll of [false, true]) {
+        const fixture = ciFixture([
+            { args: ciView, result: ciPr(changedBeforePoll ? "head-old" : "head-a") },
+            ...(changedBeforePoll
+                ? [
+                      { args: ciChecks, result: pending },
+                      { args: ciConfirm, result: ciHead() },
+                  ]
+                : []),
+            { args: ciChecks, result: pending },
+            { args: ciConfirm, result: ciHead() },
+            { args: ciChecks, result: pending },
+            { args: ciConfirm, result: ciHead("head-b") },
+            { args: ciChecks, result: pending },
+            { args: ciConfirm, result: ciHead("head-b") },
+            { args: ciChecks, result: ciJson([ciCheck("pass")]) },
+            { args: ciConfirm, result: ciHead("head-b") },
+            ...ciPassGates("head-b"),
+        ]);
+
+        assert.match(
+            await waitForCi("/session/current-folder", {}, fixture.deps),
+            /^PASS:.*\(head-b\)/,
+        );
+        assert.deepEqual(fixture.waits, [30_000, 60_000]);
+        fixture.done();
+    }
+});
+
+test("CI wait: observation and pre-PASS head changes count together", async () => {
+    const passing = ciJson([ciCheck("pass")]);
+    const fixture = ciFixture([
+        { args: ciView, result: ciPr() },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-b") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-b") },
+        { args: ciRules, result: ciRuleNames("Test") },
+        { args: ciRuns("head-b"), result: ciJson([]) },
+        { args: ciConfirm, result: ciHead("head-c") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-c") },
+        ...ciPassGates("head-c"),
+    ]);
+
+    assert.match(
+        await waitForCi("/session/current-folder", {}, fixture.deps),
+        /^PASS:.*\(head-c\)/,
+    );
+    assert.deepEqual(fixture.waits, [30_000]);
+    fixture.done();
+});
+
+test("CI wait: repeated head changes stop at the deadline", async () => {
+    const passing = ciJson([ciCheck("pass")]);
+    const fixture = ciFixture([
+        { args: ciView, result: ciPr() },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-b") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-c") },
+        { args: ciChecks, result: passing },
+        { args: ciConfirm, result: ciHead("head-d") },
+    ]);
+
+    assert.match(
+        await waitForCi("/session/current-folder", { timeout_minutes: 1 }, fixture.deps),
+        /^TIMEOUT:/,
+    );
+    assert.deepEqual(fixture.waits, [30_000, 30_000]);
+    fixture.done();
+});
+
+test("CI wait: PR URL selectors outside github.com are refused before gh runs", async (t) => {
+    for (const host of ["github.example.com", "www.github.com", "gitlab.com"]) {
+        await t.test(host, async () => {
+            const fixture = ciFixture([]);
+            const pr = `https://${host}/example/repo/pull/12`;
+
+            assert.match(
+                await waitForCi("/session/current-folder", { pr }, fixture.deps),
+                new RegExp(
+                    String.raw`^ERROR: .*Only github\.com pull request URLs are supported; ${host.replaceAll(".", String.raw`\.`)} is not\.`,
+                ),
+            );
+            fixture.done();
+        });
+    }
+});
+
+test("CI wait: a PR URL resolved by gh outside github.com is refused", async () => {
+    const fixture = ciFixture([
+        {
+            args: ciView,
+            result: ciJson({
+                number: 12,
+                url: "https://github.example.com/example/repo/pull/12",
+                headRefOid: "head-a",
+                baseRefName: "main",
+            }),
+        },
+    ]);
+
+    assert.match(
+        await waitForCi("/session/current-folder", {}, fixture.deps),
+        /^ERROR: .*Only github\.com pull request URLs are supported; github\.example\.com is not\./,
+    );
+    fixture.done();
+});
+
 test("CI wait: numeric, URL and repository selectors resolve first, then use the canonical base repository", async () => {
     for (const [pr, selector] of [
         [12, ["12"]],
         ["12", ["12"]],
         [ciUrl, ["12", "--repo", ciRepo]],
+        ["https://GitHub.com/example/repo/pull/12", ["12", "--repo", ciRepo]],
         ["example/repo#12", ["12", "--repo", "example/repo"]],
     ] as const) {
         const fixture = ciFixture([
@@ -993,11 +1320,30 @@ test("CI wait: bad inputs do not start a child process, and timeout accepts 1 th
     }
 });
 
-test("team_wait_for_ci is an ordinary, read-only, replay-safe tool and is always available to subagents", async () => {
+type CiTool = {
+    name: string;
+    subagents?: string;
+    deferred?: boolean;
+    replay?: string;
+    annotations?: { readOnlyHint?: boolean };
+    execute: (
+        args: object,
+        api: { agent: () => Promise<{ cwd?: string }> },
+        callContext: typeof context,
+    ) => Promise<{ output: { type: "text"; text: string }[] }>;
+};
+
+async function withCiTool(fn: (tool: CiTool, dispose: () => void) => Promise<void>): Promise<void> {
     const symbol = Symbol.for("pi-pocket-team.team");
     const holder = globalThis as unknown as Record<symbol, unknown>;
     const previous = holder[symbol];
     const disposers: (() => void)[] = [];
+
+    const dispose = () => {
+        for (const run of disposers.splice(0)) {
+            run();
+        }
+    };
 
     try {
         const extension = createTeam(
@@ -1008,23 +1354,40 @@ test("team_wait_for_ci is an ordinary, read-only, replay-safe tool and is always
                 client() {},
                 command() {},
                 send() {},
-                onDispose(dispose: () => void) {
-                    disposers.push(dispose);
+                onDispose(run: () => void) {
+                    disposers.push(run);
                 },
             } as never,
-        ) as unknown as {
-            tools: {
-                name: string;
-                subagents?: string;
-                deferred?: boolean;
-                replay?: string;
-                annotations?: { readOnlyHint?: boolean };
-                execute: (args: object, api: object, context: unknown) => Promise<unknown>;
-            }[];
-        };
+        ) as unknown as { tools: CiTool[] };
         const tool = extension.tools.find((each) => each.name === "team_wait_for_ci");
 
         assert(tool);
+        await fn(tool, dispose);
+    } finally {
+        try {
+            dispose();
+        } finally {
+            if (previous === undefined) {
+                delete holder[symbol];
+            } else {
+                holder[symbol] = previous;
+            }
+        }
+    }
+}
+
+const ciGhLog = "calls.jsonl";
+const ciNoPrStub = (dir: string) => `
+    import { appendFileSync } from "node:fs";
+    appendFileSync(${JSON.stringify(join(dir, ciGhLog))}, JSON.stringify({
+        argv: process.argv.slice(2), cwd: process.cwd(),
+    }) + "\\n");
+    process.stderr.write('no pull requests found for branch "x"');
+    process.exitCode = 1;
+`;
+
+test("team_wait_for_ci is an ordinary, read-only, replay-safe tool and is always available to subagents", async () => {
+    await withCiTool(async (tool, dispose) => {
         assert.equal(tool.subagents, "always");
         assert.equal(tool.annotations?.readOnlyHint, true);
         assert.equal(tool.replay, "safe");
@@ -1044,32 +1407,91 @@ test("team_wait_for_ci is an ordinary, read-only, replay-safe tool and is always
         );
 
         assert.equal(reads, 1);
-        assert.match(JSON.stringify(result), /This session has no current folder/);
+        assert.match(result.output[0]?.text ?? "", /This session has no current folder/);
 
-        // Hold both calls before their first gh command, then dispose the module. Neither may reach the network.
-        const folder = Promise.withResolvers<{ cwd: string }>();
-        const active = [
-            tool.execute({}, { agent: () => folder.promise }, context),
-            tool.execute({}, { agent: () => folder.promise }, context),
-        ];
+        await withStubGh(undefined, async (cwd) => {
+            // Hold both calls before their first gh command, then dispose the module.
+            const folder = Promise.withResolvers<{ cwd: string }>();
+            const active = [
+                tool.execute({}, { agent: () => folder.promise }, context),
+                tool.execute({}, { agent: () => folder.promise }, context),
+            ];
 
-        for (const dispose of disposers) {
             dispose();
-        }
+            folder.resolve({ cwd });
 
-        folder.resolve({ cwd: "/session/current-folder" });
+            for (const interrupted of await Promise.all(active)) {
+                assert.match(interrupted.output[0]?.text ?? "", /^INTERRUPTED:/);
+                assert.doesNotMatch(interrupted.output[0]?.text ?? "", /PASS/);
+            }
+        });
+    });
+});
 
-        for (const interrupted of await Promise.all(active)) {
-            assert.match(JSON.stringify(interrupted), /INTERRUPTED:/);
-            assert.doesNotMatch(JSON.stringify(interrupted), /PASS/);
-        }
-    } finally {
-        if (previous === undefined) {
-            delete holder[symbol];
-        } else {
-            holder[symbol] = previous;
-        }
-    }
+test("team_wait_for_ci resolves the PR from the session folder", async () => {
+    await withCiTool(async (tool) => {
+        await withCiTempDir("team-ci-session-", async (cwd) => {
+            await withStubGh(ciNoPrStub, async (dir) => {
+                const result = await tool.execute({}, { agent: async () => ({ cwd }) }, context);
+                const lines = readFileSync(join(dir, ciGhLog), "utf8").split("\n");
+
+                assert.match(result.output[0]?.text ?? "", /^NO PR:/);
+                assert.equal(lines.length, 2);
+                assert.equal(lines[1], "");
+                assert.deepEqual(JSON.parse(lines[0]!), { argv: ciView, cwd: realpathSync(cwd) });
+            });
+        });
+    });
+});
+
+test("team_wait_for_ci interrupts only the stopped call", async (t) => {
+    await withCiTool(async (tool) => {
+        await withCiTempDir("team-ci-session-", async (cwd) => {
+            await withStubGh(undefined, async () => {
+                await t.test("the session stops during folder lookup", async () => {
+                    const controller = new AbortController();
+                    const stopContext = withAbortSignal(controller.signal, context);
+                    const folder = Promise.withResolvers<{ cwd: string }>();
+                    const active = tool.execute({}, { agent: () => folder.promise }, stopContext);
+
+                    controller.abort();
+                    folder.resolve({ cwd });
+                    const result = await active;
+
+                    assert.match(result.output[0]?.text ?? "", /^INTERRUPTED:/);
+                    assert.doesNotMatch(result.output[0]?.text ?? "", /PASS/);
+                });
+
+                await t.test("the context is already aborted when the call starts", async () => {
+                    const controller = new AbortController();
+
+                    controller.abort();
+                    const stopContext = withAbortSignal(controller.signal, context);
+                    const result = await tool.execute(
+                        {},
+                        { agent: async () => ({ cwd }) },
+                        stopContext,
+                    );
+
+                    assert.match(result.output[0]?.text ?? "", /^INTERRUPTED:/);
+                    assert.doesNotMatch(result.output[0]?.text ?? "", /PASS/);
+                });
+            });
+
+            await t.test("an unaborted context still resolves the PR", async () => {
+                await withStubGh(ciNoPrStub, async () => {
+                    const callContext = withAbortSignal(new AbortController().signal, context);
+                    const result = await tool.execute(
+                        {},
+                        { agent: async () => ({ cwd }) },
+                        callContext,
+                    );
+
+                    assert.match(result.output[0]?.text ?? "", /^NO PR:/);
+                });
+            });
+        });
+    });
 });
 
 test("linkedSend keeps follow-up delivery arguments", async () => {
